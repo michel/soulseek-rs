@@ -16,6 +16,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # The soulfind commit the suites are known to pass against. Its master moves
+  # under us otherwise, and a change there fails every pull request here at
+  # once. Move it on purpose, in a pull request of its own.
+  SOULFIND_REV: 27b577dc131025708b2fdc31acc214f70e50f9b6
 
 jobs:
   lint:
@@ -95,7 +99,9 @@ jobs:
 
       - name: Build soulfind server
         run: |
-          git clone --depth 1 https://github.com/soulfind-dev/soulfind.git soulfind
+          git init --quiet soulfind
+          git -C soulfind fetch --quiet --depth 1 https://github.com/soulfind-dev/soulfind.git "$SOULFIND_REV"
+          git -C soulfind checkout --quiet FETCH_HEAD
           dub build :server --root soulfind
           test -x soulfind/bin/soulfind
           echo "SOULFIND_BIN=$PWD/soulfind/bin/soulfind" >> "$GITHUB_ENV"
@@ -161,7 +167,9 @@ jobs:
 
       - name: Build soulfind server
         run: |
-          git clone --depth 1 https://github.com/soulfind-dev/soulfind.git soulfind
+          git init --quiet soulfind
+          git -C soulfind fetch --quiet --depth 1 https://github.com/soulfind-dev/soulfind.git "$SOULFIND_REV"
+          git -C soulfind checkout --quiet FETCH_HEAD
           dub build :server --root soulfind
           test -x soulfind/bin/soulfind
           echo "SOULFIND_BIN=$PWD/soulfind/bin/soulfind" >> "$GITHUB_ENV"

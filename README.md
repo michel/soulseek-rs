@@ -791,7 +791,7 @@ SOULFIND_BIN=/path/to/soulfind/bin/soulfind \
 > the two closes the connection the second finds it gone: the server exits
 > with `RangeError@…/conns.d(85)`, and the test that was talking to it fails
 > with `NotConnected` or `Timeout`. Linux, and so CI, is unaffected. Apply the
-> fix, made against soulfind 27b577d, before building:
+> fix, made against the commit CI builds (`SOULFIND_REV`), before building:
 >
 > ```bash
 > git -C /path/to/soulfind apply "$PWD/scripts/soulfind-macos-kqueue.patch"
@@ -800,7 +800,8 @@ SOULFIND_BIN=/path/to/soulfind/bin/soulfind \
 
 Set `SOULSEEK_E2E_REQUIRED=1` to turn a missing server into a hard failure
 instead of a skip. CI sets it, so the e2e suite runs against a freshly built
-soulfind instead of skipping.
+soulfind instead of skipping. The commit it builds is `SOULFIND_REV` in
+`.github/workflows/ci.yml`; check out the same one for the same behaviour.
 
 ### Continuous integration
 
