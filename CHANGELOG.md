@@ -7,6 +7,110 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [21.0.0](https://github.com/michel/soulseek-rs/compare/v20.0.0...v21.0.0) - 2026-11-29
+
+### Added
+
+- *(lib)* say why the server refused a login
+- *(cli)* add transfer clear
+- *(tui)* clear finished uploads with d, c and C
+- *(daemon)* add upload.remove
+- *(downloads)* preserve remote folder structure
+- *(lib)* tell the downloader when an upload breaks off
+- *(lib)* fail a refused download with the peer's reason
+- *(lib)* forget finished uploads with remove_upload
+
+### Fixed
+
+- store a password whose confirmation arrives after the caller gave up
+- store a changed password only once the server confirms it
+- *(lib)* adopt a changed password when the server confirms it
+- *(lib)* tell a download's waiter when it is removed from the queue
+- *(lib)* cap the log file at two 16 MiB generations
+- *(remote)* report the latest session loss the daemon pushed
+- *(lib)* resume a partial file only into the transfer it came from
+- *(port-mapping)* start over when the router stops answering
+- *(daemon)* end a control connection whose writes make no progress
+- *(remote)* report the daemon's current session state to an attached client
+- *(daemon)* stop polling finished downloads and forget old searches
+- *(daemon)* bound and coalesce upload events
+- *(tui)* honor folder settings in browse downloads
+- *(tui)* make remote folder setting selectable
+- *(lib)* report a refused login as refused when the server hangs up behind it
+- *(lib)* delete a failed download's partial when the download is forgotten
+- *(lib)* count a child the stance dropped before telling the server our room
+- *(lib)* tell the server a slot opened when relaying a parent's search drops a child
+- *(lib)* look up a bounded number of lost uploaders per queue poll
+- *(lib)* end the search reply and user info as other clients do
+- *(lib)* hold an upload offer until its peer can be reached
+- *(lib)* free the slot when a peer refuses our upload offer
+- *(lib)* queue a file asked for with a TransferRequest
+- *(lib)* refuse an upload offer no download is waiting for
+- *(lib)* refuse a request for a file we do not share
+- *(lib)* ask again for a queued download whose uploader we lost
+- *(lib)* fail a login at once when its connection drops
+- *(lib)* withdraw an upload offer from the peer's actor too
+- *(lib)* never wait on a distributed child while relaying a search
+- *(lib)* ignore a watch reply for a user no longer watched
+- *(lib)* forget a room's member stats on leaving it
+- *(lib)* fail a departed peer's queue in one pass
+- *(lib)* stop announcing once the connection is gone
+- *(lib)* keep an offered token off the peer's other queued download
+- *(lib)* announce the current share counts on every login
+- *(lib)* keep one upload row when a peer asks again for a finished file
+- *(lib)* find a download by its peer as well as its token
+- *(lib)* log back in with the password the account was changed to
+- *(lib)* cap finished downloads when one finishes, not only when one is added
+- *(lib)* keep a download when its peer repeats the transfer offer
+- *(lib)* keep the session lost when the post-login announcements fail
+- *(lib)* drop server-bound work while the session is offline
+- *(lib)* tick an actor on schedule however busy its mailbox
+- *(lib)* bound what a long-running session keeps
+- *(lib)* keep one upload queue row per peer and file
+
+### Other
+
+- Merge pull request #180 from michel/michel/fix/password-stored-on-confirmation
+- *(daemon)* move the control server's tests into their own file
+- Merge pull request #178 from michel/michel/fix/password-confirmed
+- *(e2e)* only call a soulfind up once it answers a login
+- Merge pull request #165 from michel/michel/fix/log-cap
+- Merge pull request #163 from michel/michel/fix/removed-queued
+- *(deps)* move to keyring 4
+- Merge pull request #152 from michel/michel/fix/latest-pushed-loss
+- Merge pull request #155 from michel/michel/chore/igd-toml-major
+- Merge pull request #122 from michel/fix-clear-finished-uploads
+- *(deps)* move to igd-next 0.18 and toml 1
+- Merge pull request #147 from michel/michel/chore/update-deps
+- Merge pull request #144 from michel/michel/fix/part-identity
+- Merge pull request #142 from michel/michel/fix/port-mapping
+- *(deps)* update the lockfile
+- *(tui)* build expected browse paths with the platform separator
+- *(e2e)* cover preserve_remote_dirs downloads for CLI and daemon
+- *(config)* remove interim remote dirs alias
+- *(tui)* account for remote directory setting row
+- *(config)* rename remote directory setting
+- Merge pull request #189 from michel/michel/fix/child-capacity-after-relay
+- Merge pull request #182 from michel/michel/fix/queue-poll-cap
+- *(lib)* share the offer helpers between the upload tests
+- Merge pull request #171 from michel/michel/fix/requeue
+- Merge pull request #173 from michel/michel/fix/login-verdict
+- Merge pull request #169 from michel/michel/fix/serving-tokens
+- Merge pull request #167 from michel/michel/fix/child-relay
+- Merge pull request #161 from michel/michel/fix/late-watch
+- Merge pull request #156 from michel/michel/refactor/download-peer-tests
+- Merge pull request #154 from michel/michel/chore/review-follow-ups
+- *(lib)* move the download peer's tests into their own file
+- *(lib)* state the reason in comments and shrink three tests
+- Merge pull request #149 from michel/michel/test/stress-client-port
+- *(stress)* bind the harness ports without a gap
+- Merge pull request #136 from michel/michel/fix/offline-server-queue
+- Merge pull request #124 from michel/michel/fix/actor-tick-starvation
+- Merge pull request #132 from michel/michel/fix/repeat-offer
+- Merge pull request #130 from michel/michel/fix/finished-cap
+- Merge pull request #128 from michel/michel/fix/password-relogin
+- *(lib)* indent block comments the way rustfmt 1.100 does
+
 ## [20.0.0](https://github.com/michel/soulseek-rs/compare/v19.1.0...v20.0.0) - 2026-10-30
 
 ### Added
