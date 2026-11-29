@@ -2549,7 +2549,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "soulseek-rs"
-version = "20.0.0"
+version = "21.0.0"
 dependencies = [
  "chrono",
  "clap",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "soulseek-rs-lib"
-version = "20.0.0"
+version = "21.0.0"
 dependencies = [
  "libc",
 ]
