@@ -46,7 +46,8 @@ enthusiasts to share niche music. This repository is that client plus
 - **Resumable downloads**: a dead transfer leaves a `.part`, and re-running it
   asks the peer for only what is missing
 - **Cancel a transfer**: `x` in the TUI or `transfer cancel` from a script stops
-  a download, queued or in progress, and deletes its `.part`; uploads too
+  a download, queued or in progress, and deletes its `.part`; uploads too.
+  `c` or `transfer clear` forgets every finished download and upload
 - **Chat rooms**: list, join, and talk in public rooms, several open at once
 - **Private messages**: send and receive, with an inbox in the TUI
 - **Firewalled peers**: browsing and downloads fall back to server-brokered
@@ -360,6 +361,7 @@ soulseek-rs download <USER> <PATH>        # fetch one known file
 soulseek-rs download --stdin              # fetch files listed on stdin
 soulseek-rs get <QUERY>                   # search, pick, and download
 soulseek-rs transfer cancel <USER> <PATH> # stop a download or upload
+soulseek-rs transfer clear                # forget finished transfers
 soulseek-rs wish add|remove|list <QUERY>  # keep looking for something
 soulseek-rs wish run                      # search every stored wish once
 soulseek-rs browse <USER>                 # list a user's shared files
@@ -403,11 +405,12 @@ account of its own can still ask whether one is running. `shares status` and
 `shares reindex` are not among them, because reporting what the network sees
 means logging in and scanning the folders.
 
-Seven commands perform an action and print nothing, answering with their exit
+Eight commands perform an action and print nothing, answering with their exit
 code alone: `room say`, `message send`, `shares add`, `shares remove`,
-`wish remove`, `transfer cancel` and `daemon stop`. `room listen`, `message read` and `serve`
-stream records until `--duration` seconds pass or, with `--follow`, until
-interrupted. The rest print records and exit.
+`wish remove`, `transfer cancel`, `transfer clear` and `daemon stop`.
+`room listen`, `message read` and `serve` stream records until `--duration`
+seconds pass or, with `--follow`, until interrupted. The rest print records and
+exit.
 
 #### Record shapes
 
@@ -586,9 +589,16 @@ daemon's shares and listener are the ones peers reach.
 
 Downloads run under `--timeout` (300s) and `--max-concurrent-downloads` at a
 time, so an unattended run always ends. An interrupted one resumes: bytes stream
-into `<file>.part` and it is renamed only once whole, so re-running the same
-`download` asks the peer to start at the offset already on disk. Partial files
+into `<file>.<digest>.part`, keyed by user, full remote path, and size. It is
+renamed only once whole, so re-running the same `download` with the same size
+asks the peer to start at the offset already on disk. Partial files
 are never offered to peers, and deleting the `.part` starts over.
+
+Clearing or removing a failed download leaves its `.part`, and nothing deletes
+it afterwards, so asking for the file again picks up where it stopped. While a
+failed download is still listed, a long-running session deletes its `.part` in
+two cases: the download drops out of the last 1,000 finished ones, or the same
+file is requested again at a different size or into a different directory.
 
 ### Configuration
 
@@ -607,6 +617,7 @@ file, in that order of precedence. Flags work before or after the subcommand.
 | `--no-listener` / `--listener` | `SOULSEEK_NO_LISTENER`              | `disable_listener`           | listener on               |
 | —                              | —                                   | `accept_children`            | off                       |
 | —                              | —                                   | `use_username_dirs`          | off                       |
+| —                              | —                                   | `preserve_remote_dirs`            | off                       |
 | `--max-concurrent-downloads`   | `SOULSEEK_MAX_CONCURRENT_DOWNLOADS` | `max_concurrent_downloads`   | `20`                      |
 | `--search-timeout`             | `SOULSEEK_SEARCH_TIMEOUT`           | `search_timeout`             | `10`                      |
 | `--daemon ADDR`                | `SOULSEEK_DAEMON`                   | `daemon`                     | local socket if one is up |
@@ -615,6 +626,9 @@ file, in that order of precedence. Flags work before or after the subcommand.
 | `--log-file`                   | `SOULSEEK_LOG_FILE`                 | not a config key             | stderr                    |
 
 Boolean environment variables accept `1`/`0`/`true`/`false`/`yes`/`no`.
+
+A log file is capped: past 16 MiB it is moved to `<file>.1`, replacing the
+previous one, and a fresh file is started.
 `--config <FILE>` (or `SOULSEEK_CONFIG`) reads a different file, `--no-config`
 ignores it entirely, and `SOULSEEK_CONFIG_DIR` and `SOULSEEK_STATE_DIR` relocate
 the config and state directories wholesale. The file lives at
@@ -628,10 +642,18 @@ to them. It is off by default — each child costs a socket and a copy of the
 network's whole search stream — and it needs the listener, since a child has to
 be able to dial in.
 
-`config get` and `config set` cover the thirteen settings the file holds
+`use_username_dirs` saves downloads under a peer-named folder. The opt-in
+**Preserve remote directories** (`preserve_remote_dirs`) preserves the full remote path
+beneath the download folder, including its share-root name. They compose independently: with both
+enabled, `bob`'s `@@abc\Music\Artist\Album\track.flac` lands at
+`<download_dir>/bob/@@abc/Music/Artist/Album/track.flac`; with only
+`preserve_remote_dirs`, the username folder is omitted.
+
+`config get` and `config set` cover the fourteen settings the file holds
 (`username`, `server`, `listener_port`, `disable_listener`, `accept_children`,
-`download_dir`, `use_username_dirs`, `shared_dirs`, `max_concurrent_downloads`,
-`search_timeout`, `password_cmd`, `daemon`, `daemon_token`), and list them back at you when you
+`download_dir`, `use_username_dirs`, `preserve_remote_dirs`, `shared_dirs`,
+`max_concurrent_downloads`, `search_timeout`, `password_cmd`, `daemon`,
+`daemon_token`), and list them back at you when you
 name something
 else. An empty string clears a key, and `shared_dirs` takes a comma-separated
 list. Waits expressed in seconds (`--search-timeout`, `--timeout`,
@@ -663,8 +685,11 @@ pass show soulseek-new | soulseek-rs account password --new-password-stdin
 soulseek-rs account logout          # drop this machine's stored password
 ```
 
-The server sends no verdict on a password change, so exit 0 means the request
-went out. The new password replaces the stored one — the daemon's, when the
+The command waits for the server to confirm a password change, so exit 0
+means the server stored it. With no confirmation within ten seconds it fails
+and stores nothing. A daemon or an open window still stores the password if
+the confirmation arrives within the next five minutes; a one-off command has
+exited by then, so check the login before trusting either password. The new password replaces the stored one — the daemon's, when the
 run is routed to a daemon, since that is the login that has to work after a
 restart. `account logout` leaves the account untouched and only clears what
 this machine kept, so the next start asks again.
@@ -760,10 +785,23 @@ SOULFIND_BIN=/path/to/soulfind/bin/soulfind \
 > the suite reports as a skip. Run the tests with
 > `DYLD_LIBRARY_PATH=/opt/homebrew/opt/sqlite/lib` so soulfind picks up
 > Homebrew's SQLite instead; no patching needed.
+>
+> soulfind's own event loop does need a patch on macOS. Its kqueue selector
+> lists a socket once for reading and once for writing, and when the first of
+> the two closes the connection the second finds it gone: the server exits
+> with `RangeError@…/conns.d(85)`, and the test that was talking to it fails
+> with `NotConnected` or `Timeout`. Linux, and so CI, is unaffected. Apply the
+> fix, made against the commit CI builds (`SOULFIND_REV`), before building:
+>
+> ```bash
+> git -C /path/to/soulfind apply "$PWD/scripts/soulfind-macos-kqueue.patch"
+> dub build :server --root /path/to/soulfind
+> ```
 
 Set `SOULSEEK_E2E_REQUIRED=1` to turn a missing server into a hard failure
 instead of a skip. CI sets it, so the e2e suite runs against a freshly built
-soulfind instead of skipping.
+soulfind instead of skipping. The commit it builds is `SOULFIND_REV` in
+`.github/workflows/ci.yml`; check out the same one for the same behaviour.
 
 ### Continuous integration
 

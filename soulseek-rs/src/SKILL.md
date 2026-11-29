@@ -105,13 +105,19 @@ anything.
 **`download <user> <path> [--size N]`** or **`download --stdin`** — one object
 per finished transfer: `user`, `path`, `size`, `file` (the local path written).
 `--stdin` consumes `search --json` output as-is. A transfer that fails leaves a
-`<file>.part` behind; re-running the same command resumes from it rather than
-starting over, so retrying a failed download is cheap.
+`<file>.<digest>.part` behind. The digest identifies the user, full remote path,
+and size; re-running the same command with the same size resumes from it.
 
 **`transfer cancel <user> <path>`** — stop a download (queued or in progress;
-its `<file>.part` is deleted) or an upload being served. Prints nothing; exit 0
-is the confirmation, exit 4 means nothing by that name was in flight. Only
+its `<file>.<digest>.part` is deleted) or an upload being served. Prints nothing;
+exit 0 is the confirmation, exit 4 means nothing by that name was in flight. Only
 useful against a daemon, since a one-shot `download` ends with its own run.
+
+**`transfer clear`** — forget every finished download and upload (completed,
+failed or cancelled); queued and running ones stay. Prints nothing; exit 0
+even when there was nothing to clear, so it is safe to repeat. Only a daemon
+keeps finished transfers around, so without one it does nothing and never
+contacts the server.
 
 **`get <query>`** — search, pick, and download in one step. `--pick
 best|first|all`, `-n/--limit`, plus every filter `search` accepts. Use it when
@@ -155,8 +161,10 @@ server did not answer — those are different facts, so do not treat null as 0.
 **`account password --new-password <PASSWORD>`** (or
 `--new-password-stdin`, which reads the first line of stdin and keeps the
 password out of `ps`) — one object: `user`, `action` (`password-changed`).
-The server never confirms a password change, so exit 0 means the request went
-out. The new password is stored in this machine's keychain, or the daemon's
+The command waits for the server to confirm the change, so exit 0 means the
+server stored it; without a confirmation within ten seconds it fails and
+stores nothing (a daemon still stores a confirmation that arrives within five
+minutes). The new password is stored in this machine's keychain, or the daemon's
 when the run is routed to one.
 
 **`account logout`** — one object: `user`, `action` (`logged-out`). Forgets

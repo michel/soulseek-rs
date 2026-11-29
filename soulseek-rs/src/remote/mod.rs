@@ -480,13 +480,12 @@ impl SessionApi for RemoteSession {
     }
 
     fn session_loss(&self) -> Option<SessionLoss> {
-        // The pushed event is the prompt answer; the status call also covers a
-        // loss that happened before this client attached.
-        self.mirror.loss().or_else(|| {
-            self.status()
-                .and_then(|status| status.session_loss)
-                .map(Into::into)
-        })
+        // The daemon logs back in on its own, so what it says now outranks a
+        // loss it pushed earlier; the pushed one answers only when it cannot.
+        match self.status() {
+            Some(status) => status.session_loss.map(Into::into),
+            None => self.mirror.loss(),
+        }
     }
 
     fn search_with_cancel(
@@ -655,6 +654,10 @@ impl SessionApi for RemoteSession {
 
     fn cancel_upload(&self, username: &str, filename: &str) -> bool {
         self.ask(Method::UploadCancel, Self::transfer(username, filename))
+    }
+
+    fn remove_upload(&self, username: &str, filename: &str) -> bool {
+        self.ask(Method::UploadRemove, Self::transfer(username, filename))
     }
 
     fn set_upload_slots(&self, slots: usize) {
@@ -856,6 +859,85 @@ impl SessionApi for RemoteSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attached_session_reports_recovery_and_a_later_loss() {
+        use serde_json::json;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+        let endpoint =
+            Endpoint::Tcp(listener.local_addr().unwrap().to_string());
+        let daemon = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let reader = BufReader::new(stream.try_clone().unwrap());
+            let mut send = |response: Response| {
+                let line = serde_json::to_string(&response).unwrap();
+                writeln!(stream, "{line}").unwrap();
+            };
+            let pushed = |loss: &str| {
+                Response::notification(
+                    Event::SessionLoss.wire_name(),
+                    json!({ "loss": loss }),
+                )
+            };
+            let mut losses = [json!("disconnected"), json!(null)].into_iter();
+            for line in reader.lines() {
+                let request: Request =
+                    serde_json::from_str(&line.unwrap()).unwrap();
+                if request.method == Method::Auth.wire_name() {
+                    send(pushed("disconnected"));
+                    send(Response::result(
+                        request.id,
+                        json!({
+                            "protocol": PROTOCOL_VERSION,
+                            "daemon_version": "test",
+                            "username": "alice"
+                        }),
+                    ));
+                    continue;
+                }
+                assert_eq!(request.method, Method::DaemonStatus.wire_name());
+                let Some(loss) = losses.next() else {
+                    send(pushed("displaced"));
+                    send(Response::failure(
+                        request.id,
+                        RpcError::new(CODE_APPLICATION, "status unavailable"),
+                    ));
+                    return;
+                };
+                send(Response::result(
+                    request.id,
+                    json!({
+                        "username": "alice",
+                        "server": "localhost:2242",
+                        "daemon_version": "test",
+                        "protocol": PROTOCOL_VERSION,
+                        "shared_folders": 0,
+                        "shared_files": 0,
+                        "download_dir": "/tmp/downloads",
+                        "session_loss": loss,
+                        "clients": 1,
+                        "uptime_secs": 0
+                    }),
+                ));
+            }
+        });
+
+        let session = RemoteSession::connect(&endpoint, Some("token".into()))
+            .expect("an attached session");
+        assert_eq!(session.session_loss(), Some(SessionLoss::Disconnected));
+        assert_eq!(session.session_loss(), None, "the daemon has recovered");
+        assert_eq!(
+            session.session_loss(),
+            Some(SessionLoss::Displaced),
+            "with status unavailable, the most recent pushed loss answers"
+        );
+        daemon.join().expect("the daemon answered every request");
+    }
 
     #[test]
     fn an_endpoint_tells_a_socket_path_from_a_host_and_port() {

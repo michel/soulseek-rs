@@ -1999,7 +1999,7 @@
           "$ref": "#/components/schemas/Uploads"
         }
       },
-      "summary": "Uploads being served, active first."
+      "summary": "Uploads being served and recently finished, then those queued, one row per peer and file."
     },
     {
       "name": "upload.cancel",
@@ -2026,7 +2026,34 @@
           "$ref": "#/components/schemas/Ack"
         }
       },
-      "summary": "Stop serving an upload in progress."
+      "summary": "Cancel an upload: drop it from the queue, or stop it if it is being sent."
+    },
+    {
+      "name": "upload.remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "filename",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "username",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Ack"
+        }
+      },
+      "summary": "Forget a finished upload."
     },
     {
       "name": "upload.slots",

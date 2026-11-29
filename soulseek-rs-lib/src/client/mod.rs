@@ -1,8 +1,8 @@
 use crate::actor::ActorHandle;
 use crate::actor::server_actor::{
-    PeerAddress, ServerActor, ServerMessage, UserMessage,
+    LoginPassword, PeerAddress, ServerActor, ServerMessage, UserMessage,
 };
-use crate::download_store::{DownloadStore, collect_failed_tokens};
+use crate::download_store::DownloadStore;
 use crate::types::{
     ClientVersion, DownloadMetadata, DownloadStatus, Recommendation, RoomEvent,
     RoomInfo, RoomTicker, RoomUserStats, SessionLoss, SessionWatch,
@@ -18,13 +18,13 @@ use crate::{
     peer::{ConnectionType, DownloadPeer, Peer, PeerMessage, listen::Listen},
     shares::Shares,
     types::{Download, Search, SearchResult},
-    utils::lock::RwLockExt,
+    utils::lock::{MutexExt, RwLockExt},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     net::TcpStream,
     sync::{
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
@@ -64,6 +64,32 @@ const DEFAULT_MAX_PEERS: usize = 512;
 /// How long a message waits for a control connection to its peer.
 const PENDING_PEER_TTL: Duration = Duration::from_mins(1);
 
+/// How long an answer we asked a peer for stays welcome, and how long one
+/// that arrived waits to be collected before it is dropped.
+const PEER_REPLY_TTL: Duration = Duration::from_mins(10);
+
+/// How long a peer's listen address is believed before it is looked up
+/// again. Peers restart and change ports; an address from yesterday is a
+/// dial that times out.
+const PEER_ADDRESS_TTL: Duration = Duration::from_mins(10);
+
+/// How many searches are kept.
+///
+/// Each holds up to its full result set, and nothing but an explicit
+/// `forget_search` ever dropped one, so a client that searches all week held
+/// every result it had ever been sent.
+pub const MAX_SEARCHES: usize = 100;
+
+/// How many users outside the watch list we keep server info about.
+const MAX_USER_INFO_REQUESTS: usize = 256;
+
+/// How many peers' self-descriptions are kept.
+const MAX_PEER_INFOS: usize = 256;
+
+/// How many messages may wait for one peer's connection. Far more than any
+/// real exchange holds back; the newest are the ones worth keeping.
+const MAX_PENDING_PEER_MESSAGES: usize = 32;
+
 const BROWSE_PROTECT_WINDOW: Duration = Duration::from_mins(5);
 
 /// Source of non-zero correlation tokens for server-brokered connections.
@@ -83,10 +109,9 @@ fn next_upload_token() -> u32 {
 
 /// Source of download tokens, kept in the low half of the space.
 ///
-/// A counter, not a hash of the filename: the download store is keyed by token
-/// and removes every entry matching one, so any two downloads sharing a token
-/// destroy each other — and the same filename from two peers is an ordinary
-/// thing to queue.
+/// A counter, not a hash of the filename: until a peer offers a file, this
+/// token is what tells its downloads apart, and the same filename from two
+/// peers is an ordinary thing to queue.
 static NEXT_DOWNLOAD_TOKEN: AtomicU32 = AtomicU32::new(1);
 
 fn next_download_token() -> u32 {
@@ -110,8 +135,20 @@ struct UploadJob {
     real_path: std::path::PathBuf,
     virtual_path: String,
     size: u64,
-    /// When the offer went out; `None` once the peer has answered it.
-    offered: Option<Instant>,
+    /// When this job gives its slot back if it has not begun streaming.
+    deadline: Instant,
+    offer: Offer,
+}
+
+/// How far the offer of an [`UploadJob`] has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// No connection to the peer has carried it yet.
+    Unsent,
+    /// Sent, and waiting for the peer's TransferResponse.
+    Sent,
+    /// The peer accepted it.
+    Accepted,
 }
 
 /// An upload waiting for its downloader to connect back to our listener while
@@ -298,7 +335,11 @@ pub enum ClientOperation {
         obfuscation_type: u32,
         obfuscated_port: u16,
     },
-    UploadFailed(String, String),
+    UploadFailed {
+        username: String,
+        filename: String,
+        reason: Option<String>,
+    },
     PlaceInQueueUpdate {
         username: String,
         filename: String,
@@ -344,10 +385,19 @@ pub enum ClientOperation {
     QueueUpload {
         requester_key: String,
         filename: String,
+        /// The token of a download-direction `TransferRequest`, when the peer
+        /// asked that way instead of with `QueueUpload`: clients built on
+        /// Soulseek.NET do, and wait for a `TransferResponse` quoting it.
+        transfer_token: Option<u32>,
     },
     /// The peer accepted our upload offer for `token`; start streaming.
     StartUpload {
         token: u32,
+    },
+    /// The peer turned down our upload offer for `token`.
+    UploadRefused {
+        token: u32,
+        reason: Option<String>,
     },
     /// A peer asked to browse our shared files; send our SharedFileListResponse.
     ShareListRequested {
@@ -500,10 +550,17 @@ pub struct ClientContext {
     parent_min_speed: u32,
     parent_speed_ratio: u32,
     searches: HashMap<String, Search>,
+    /// The registered searches, oldest first, so the oldest can make room
+    /// once there are [`MAX_SEARCHES`].
+    search_order: VecDeque<String>,
     private_messages: Vec<UserMessage>,
     /// Correlation tokens for server-brokered (firewalled) connections, mapping
     /// a token we sent in a ConnectToPeer to the peer we expect back.
     pending_connect_tokens: HashMap<u32, (String, Instant)>,
+    /// Peers the latest queue poll looked up because it held no connection
+    /// to them while they held queued downloads of ours. Failing to reach one
+    /// leaves those downloads queued: the next poll looks it up again.
+    poll_lookups: HashSet<String>,
     max_peers: Arc<AtomicUsize>,
     pub(crate) download_speed_limit: Arc<RateLimit>,
     /// Files we share with peers (read-only after connect).
@@ -511,14 +568,19 @@ pub struct ClientContext {
     /// The directories the current share index was built from.
     pub shared_directories: Vec<String>,
     /// Peer listen addresses learned from GetPeerAddress responses.
-    peer_addresses: HashMap<String, (String, u32)>,
-    /// Peer messages waiting for a control connection to that peer, and
-    /// when the last was queued: a peer that never answers must not keep
+    /// Each with when it was learned: an address is only good for a while.
+    peer_addresses: HashMap<String, (String, u32, Instant)>,
+    /// Peer messages waiting for a control connection to that peer, each
+    /// with when it was queued: a peer that never answers must not keep
     /// them forever.
     pending_peer_messages:
-        HashMap<String, (Instant, Vec<crate::message::Message>)>,
+        HashMap<String, VecDeque<(Instant, crate::message::Message)>>,
     /// Uploads we have offered, keyed by our transfer token.
     uploads: HashMap<u32, UploadJob>,
+    /// Offers withdrawn or expired out of `uploads`, by downloader and token,
+    /// for the next pump to tell that peer's actor: it keeps its own set of
+    /// the tokens it may still be answered on.
+    retired_offers: Vec<(String, u32)>,
     active_uploads: HashMap<u32, ActiveUpload>,
     /// Upload tokens waiting for the downloader's address to be resolved.
     pending_serves: HashMap<String, Vec<u32>>,
@@ -527,11 +589,20 @@ pub struct ClientContext {
     /// `PierceFirewall` and we serve over that socket instead.
     brokered_uploads: HashMap<u32, BrokeredUpload>,
     /// Shared-file listings received from peers we browsed.
-    browse_results: HashMap<String, Vec<SharedDirectory>>,
-    /// One-folder listings received from peers, keyed by peer and folder.
-    folder_contents: HashMap<(String, String), Vec<SharedDirectory>>,
-    /// What peers said about themselves (peer code 16), keyed by peer.
-    peer_infos: HashMap<String, crate::message::peer::PeerInfo>,
+    /// Each with when it arrived, so one nobody collects can be dropped.
+    browse_results: HashMap<String, (Instant, Vec<SharedDirectory>)>,
+    /// One-folder listings received from peers, keyed by peer and folder,
+    /// each with when it arrived.
+    folder_contents: HashMap<(String, String), (Instant, Vec<SharedDirectory>)>,
+    /// Folders we have asked a peer for and until when the answer is
+    /// welcome. A listing nobody asked for is not stored.
+    pending_folders: HashMap<(String, String), Instant>,
+    /// What peers said about themselves (peer code 16), keyed by peer, each
+    /// with when it arrived.
+    peer_infos: HashMap<String, (Instant, crate::message::peer::PeerInfo)>,
+    /// Peers we have asked about themselves and until when the answer is
+    /// welcome.
+    pending_peer_infos: HashMap<String, Instant>,
     pending_browses: HashMap<String, Instant>,
     /// Latest snapshot of the public chat-room list (from `RoomList`, code 64).
     room_list: Vec<RoomInfo>,
@@ -571,6 +642,9 @@ pub struct ClientContext {
     /// What the server has told us about other users, merged across the
     /// separate status and statistics replies.
     user_info: HashMap<String, UserInfo>,
+    /// Users we asked the server about, oldest first. Together with the
+    /// watch list these are the only users whose pushes are kept.
+    user_info_requests: VecDeque<String>,
     /// Users we asked the server to watch (code 5), so it keeps pushing their
     /// status changes. Kept so a UI can render the watch list and so an
     /// unwatch can be rejected for someone we never watched.
@@ -649,7 +723,14 @@ impl ClientContext {
         token: u32,
         status: DownloadStatus,
     ) {
-        self.downloads.update_status(token, status);
+        let Some(username) = self
+            .downloads
+            .get_by_token(token)
+            .map(|download| download.username.clone())
+        else {
+            return;
+        };
+        self.downloads.update_status(&username, token, status);
     }
 }
 
@@ -661,7 +742,7 @@ pub struct Client {
     bound_port: Option<u16>,
     address: PeerAddress,
     username: String,
-    password: String,
+    password: Arc<Mutex<LoginPassword>>,
     version: ClientVersion,
     shared_directories: Vec<String>,
     server_handle: Option<ActorHandle<ServerMessage>>,
@@ -700,7 +781,9 @@ impl Client {
             address: settings.server_address,
             context: Arc::new(RwLock::new(context)),
             username: settings.username,
-            password: settings.password,
+            password: Arc::new(Mutex::new(LoginPassword::new(
+                settings.password,
+            ))),
             version: settings.version,
             shared_directories: settings.shared_directories,
             server_handle: None,
@@ -818,25 +901,27 @@ impl Client {
         )
     }
 
-    /// Ask an in-progress upload to `username` of `filename` to stop.
-    /// Returns whether a matching in-progress upload was found.
+    /// Cancel the upload of `filename` to `username`, whatever stage it is
+    /// at: waiting in the queue, offered, or streaming. A waiting or offered
+    /// upload is withdrawn at once and the peer told it will not come; a
+    /// streaming one stops at its next chunk. Returns whether anything
+    /// matched.
     #[must_use = "returns whether a matching upload was found"]
     pub fn cancel_upload(&self, username: &str, filename: &str) -> bool {
-        self.context.read_safe().is_ok_and(|ctx| {
-            let mut found = false;
-            for upload in ctx.active_uploads.values() {
-                if upload.username == username
-                    && upload.filename == filename
-                    && upload.status == crate::types::UploadStatus::InProgress
-                {
-                    upload
-                        .cancel
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    found = true;
-                }
+        Self::cancel_upload_in(&self.context, username, filename)
+    }
+
+    /// Forget finished uploads for `username`/`filename`, returning whether
+    /// any were removed.
+    #[must_use]
+    pub fn remove_upload(&self, username: &str, filename: &str) -> bool {
+        match self.context.write_safe() {
+            Ok(mut ctx) => ctx.remove_upload(username, filename),
+            Err(e) => {
+                error!("[client] remove_upload: {}", e);
+                false
             }
-            found
-        })
+        }
     }
 
     /// Replace the shared directories at runtime: rescan into a fresh
@@ -869,12 +954,14 @@ impl Client {
             ctx.shares = Arc::new(shares);
             ctx.shared_directories = dirs;
         }
-        self.send_server_message(
-            crate::message::server::MessageFactory::build_shared_folders_message(
-                folder_count,
-                file_count,
-            ),
-        )
+        self.server_handle
+            .as_ref()
+            .ok_or(SoulseekRs::NotConnected)?
+            .send(ServerMessage::SharedCounts {
+                folders: folder_count,
+                files: file_count,
+            })
+            .map_err(|_| SoulseekRs::NotConnected)
     }
 }
 

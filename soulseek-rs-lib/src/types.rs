@@ -470,6 +470,11 @@ pub struct UserInterests {
 }
 
 impl Transfer {
+    /// The sender wants the file from us.
+    pub const DOWNLOAD: u32 = 0;
+    /// The sender has the file ready to send to us.
+    pub const UPLOAD: u32 = 1;
+
     pub fn new_from_message(message: &mut Message) -> Self {
         let direction = message.read_int32();
         let token = message.read_int32();
@@ -527,6 +532,13 @@ pub enum UploadStatus {
     Completed,
     Cancelled,
     Failed(String),
+}
+
+impl UploadStatus {
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        matches!(self, Self::Completed | Self::Cancelled | Self::Failed(_))
+    }
 }
 
 /// A snapshot of one upload for display purposes.

@@ -6,20 +6,41 @@
 
 use super::{
     ClientOperation, ClientVersion, ConnectionState, ConnectionType, Duration,
-    LOGIN_VERDICT_TIMEOUT, MessageFactory, Peer, RoomEvent, RwLockExt,
-    ServerActor, ServerMessage, SoulseekRs, UserMessage, debug, error,
-    post_login_messages,
+    LOGIN_VERDICT_TIMEOUT, MessageFactory, MutexExt, Peer, RoomEvent,
+    RwLockExt, ServerActor, ServerMessage, SoulseekRs, UserMessage, debug,
+    error, post_login_messages,
 };
 
 impl ServerActor {
     pub(super) fn handle_message(&mut self, msg: ServerMessage) {
+        // Kept whatever the connection is doing: the next login announces
+        // these, and shares can change while there is no session.
+        if let ServerMessage::SharedCounts { folders, files } = msg {
+            self.shared_folder_count = folders;
+            self.shared_file_count = files;
+        }
+        // Kept even when a write earlier in the same batch has just cost us
+        // the connection: the server stored the password before it said so,
+        // and the old one no longer logs in.
+        if let ServerMessage::PasswordChanged(echoed) = &msg {
+            match self.login_password.lock_safe() {
+                Ok(mut login) => login.confirm(echoed),
+                Err(e) => error!("[server] PasswordChanged: {}", e),
+            }
+        }
         if !matches!(self.connection_state, ConnectionState::Connected)
             && !matches!(
                 &msg,
                 ServerMessage::ProcessRead | ServerMessage::Login { .. }
             )
         {
-            self.queued_messages.push(msg);
+            // Only a connection on its way up will ever send these.
+            if matches!(
+                self.connection_state,
+                ConnectionState::Connecting { .. }
+            ) {
+                self.queued_messages.push(msg);
+            }
             return;
         }
 
@@ -30,7 +51,14 @@ impl ServerActor {
             ServerMessage::LoginStatus(message) => {
                 self.handle_login_status(message);
             }
+            ServerMessage::LoginRejected { reason, detail } => {
+                if let Ok(mut ctx) = self.context.write_safe() {
+                    ctx.rejection = Some((reason, detail));
+                }
+                self.handle_login_status(false);
+            }
             ServerMessage::Relogged => self.handle_relogged(),
+            ServerMessage::PasswordChanged(_) => {}
             ServerMessage::PierceFirewall(token) => {
                 self.send_message(
                     MessageFactory::build_pierce_firewall_message(token),
@@ -38,6 +66,13 @@ impl ServerActor {
             }
             ServerMessage::SendMessage(message) => {
                 self.send_message(message);
+            }
+            ServerMessage::SharedCounts { folders, files } => {
+                self.send_message(
+                    MessageFactory::build_shared_folders_message(
+                        folders, files,
+                    ),
+                );
             }
             ServerMessage::GetPeerAddress(username) => {
                 self.send_message(MessageFactory::build_get_peer_address(
@@ -384,6 +419,7 @@ impl ServerActor {
         // never called). Advertises real shared counts and, when
         // listening, the port peers must connect to.
         if message {
+            let connected = self.stream.is_some();
             for msg in post_login_messages(
                 self.enable_listen,
                 self.listen_port,
@@ -391,6 +427,12 @@ impl ServerActor {
                 self.shared_file_count,
             ) {
                 self.send_message(msg);
+                // A write that failed has recorded the loss and dropped the
+                // connection. Calling that a session would clear the loss
+                // the daemon reconnects on.
+                if connected && self.stream.is_none() {
+                    return;
+                }
             }
             self.session.clear();
             // The distributed stance is the leaf's to announce, and a new
@@ -471,6 +513,8 @@ impl ServerActor {
         }
         if let Ok(mut ctx) = self.context.write_safe() {
             ctx.logged_in = None;
+            ctx.connection_lost = false;
+            ctx.rejection = None;
         }
         self.queue_message(MessageFactory::build_login_message(
             &username, &password, version,
@@ -486,20 +530,31 @@ impl ServerActor {
                     break;
                 }
 
-                let logged_in = match context.read_safe() {
-                    Ok(ctx) => ctx.logged_in,
-                    Err(e) => {
-                        let _ = response.send(Err(e));
-                        break;
-                    }
-                };
+                let (logged_in, connection_lost, rejection) =
+                    match context.read_safe() {
+                        Ok(ctx) => (
+                            ctx.logged_in,
+                            ctx.connection_lost,
+                            ctx.rejection.clone(),
+                        ),
+                        Err(e) => {
+                            let _ = response.send(Err(e));
+                            break;
+                        }
+                    };
                 if let Some(logged_in) = logged_in {
-                    let result = if logged_in {
-                        Ok(true)
-                    } else {
-                        Err(SoulseekRs::AuthenticationFailed)
+                    let result = match (logged_in, rejection) {
+                        (true, _) => Ok(true),
+                        (false, Some((reason, detail))) => {
+                            Err(SoulseekRs::LoginRejected { reason, detail })
+                        }
+                        (false, None) => Err(SoulseekRs::AuthenticationFailed),
                     };
                     let _ = response.send(result);
+                    break;
+                }
+                if connection_lost {
+                    let _ = response.send(Err(SoulseekRs::NotConnected));
                     break;
                 }
 

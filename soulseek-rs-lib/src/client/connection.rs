@@ -1,7 +1,7 @@
 use super::{
     Arc, AtomicBool, Client, ClientContext, ClientOperation, ConnectionType,
-    DownloadPeer, Listen, Peer, PeerRegistry, Receiver, Result, RwLock,
-    RwLockExt, Sender, ServerActor, ServerMessage, Shares, SoulseekRs,
+    DownloadPeer, Listen, MutexExt, Peer, PeerRegistry, Receiver, Result,
+    RwLock, RwLockExt, Sender, ServerActor, ServerMessage, Shares, SoulseekRs,
     TcpStream, error, info, mpsc, thread, trace, warn,
 };
 use std::sync::atomic::Ordering;
@@ -118,6 +118,7 @@ impl Client {
         );
         server_actor.set_session_watch(self.session.clone());
         server_actor.set_cancel(self.cancel.clone());
+        server_actor.set_login_password(self.password.clone());
 
         self.server_handle = Some(ctx.actor_system.spawn_with_handle(
             server_actor,
@@ -206,7 +207,8 @@ impl Client {
     /// connection, so a server that never completes the TCP handshake would
     /// otherwise block the caller forever. A caller that hits
     /// [`SoulseekRs::Timeout`] can retry or give up, but it always regains
-    /// control.
+    /// control. A connection that drops before the verdict answers at once
+    /// with [`SoulseekRs::NotConnected`].
     pub fn login(&self) -> Result<bool> {
         info!("Logging in as {}", self.username);
         let Some(handle) = &self.server_handle else {
@@ -218,7 +220,7 @@ impl Client {
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = handle.send(ServerMessage::Login {
             username: self.username.clone(),
-            password: self.password.clone(),
+            password: self.password.lock_safe()?.current.clone(),
             version: self.version,
             response: tx,
         });

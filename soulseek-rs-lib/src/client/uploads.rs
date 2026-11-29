@@ -1,8 +1,10 @@
+use super::upload_queue::UploadOffer;
 use super::{
-    ActiveUpload, Arc, BrokeredUpload, Client, ClientContext, DownloadStatus,
-    PeerMessage, RwLock, RwLockExt, ServerMessage, collect_failed_tokens,
-    debug, error, next_connect_token, next_upload_token, thread,
+    ActiveUpload, Arc, BrokeredUpload, Client, ClientContext, PeerMessage,
+    RwLock, RwLockExt, ServerMessage, debug, error, next_connect_token,
+    next_upload_token, thread,
 };
+use crate::actor::peer_registry::PeerRegistry;
 use crate::message::server::MessageFactory;
 use crate::peer::{ConnectionType, upload_peer};
 use crate::types::UploadStatus;
@@ -77,16 +79,62 @@ impl Client {
         }
     }
 
-    /// Fill every free upload slot from the queue and send the offers.
+    /// Withdraw or stop the upload of `filename` to `username`; see
+    /// [`Client::cancel_upload`].
+    pub(crate) fn cancel_upload_in(
+        client_context: &Arc<RwLock<ClientContext>>,
+        username: &str,
+        filename: &str,
+    ) -> bool {
+        let (registry, withdrawn, found) = match client_context.write_safe() {
+            Ok(mut ctx) => {
+                let (withdrawn, found) = ctx.cancel_upload(username, filename);
+                (ctx.peer_registry.clone(), withdrawn, found)
+            }
+            Err(e) => {
+                error!("[client] cancel_upload write: {}", e);
+                return false;
+            }
+        };
+        if !withdrawn {
+            // Nothing matched, or only a transfer already streaming, which
+            // ends on its own thread and frees its own slot.
+            return found;
+        }
+        // Tell the peer, so its client stops waiting on a place in a queue
+        // it is no longer in. Best effort: a peer with no live connection
+        // finds out when it next asks.
+        if let Some(registry) = registry {
+            let _ = registry.send_to_peer(
+                username,
+                PeerMessage::SendMessage(
+                    MessageFactory::build_upload_denied_message(
+                        filename,
+                        "Cancelled",
+                    ),
+                ),
+            );
+        }
+        // Whatever was withdrawn may have held a slot.
+        Self::pump_upload_queue(client_context);
+        true
+    }
+
+    /// Fill every free upload slot from the queue and send the offers, after
+    /// telling each peer's actor which of its offers were withdrawn or expired.
     ///
     /// Called whenever the queue or the slot count could have changed: a new
-    /// request, a finished transfer, or a privileged list that re-ranked who is
-    /// waiting.
+    /// request, a finished transfer, a withdrawn or expired offer, or a
+    /// privileged list that re-ranked who is waiting.
     pub(crate) fn pump_upload_queue(
         client_context: &Arc<RwLock<ClientContext>>,
     ) {
-        let (registry, offers) = match client_context.write_safe() {
-            Ok(mut ctx) => ctx.pump_uploads(next_upload_token),
+        let (registry, offers, retired) = match client_context.write_safe() {
+            Ok(mut ctx) => {
+                let retired = std::mem::take(&mut ctx.retired_offers);
+                let (registry, offers) = ctx.pump_uploads(next_upload_token);
+                (registry, offers, retired)
+            }
             Err(e) => {
                 error!("[client] pump_upload_queue write: {}", e);
                 return;
@@ -95,8 +143,24 @@ impl Client {
         let Some(registry) = registry else {
             return;
         };
+        for (downloader, token) in retired {
+            let _ = registry
+                .send_to_peer(&downloader, PeerMessage::WithdrawOffer(token));
+        }
+        Self::send_offers(client_context, &registry, offers);
+    }
+
+    /// Send each offer to its peer. A peer with no connection to send on
+    /// keeps its offers held, and the server is asked where it is so that
+    /// one gets made.
+    fn send_offers(
+        client_context: &Arc<RwLock<ClientContext>>,
+        registry: &PeerRegistry,
+        offers: Vec<UploadOffer>,
+    ) {
+        let mut unreachable = Vec::new();
         for offer in offers {
-            let _ = registry.send_to_peer(
+            let sent = registry.send_to_peer(
                 &offer.requester_key,
                 PeerMessage::ServeUpload {
                     token: offer.token,
@@ -104,6 +168,52 @@ impl Client {
                     size: offer.size,
                 },
             );
+            if sent.is_err() && !unreachable.contains(&offer.requester_key) {
+                unreachable.push(offer.requester_key);
+            }
+        }
+        for username in unreachable {
+            let sender = match client_context.write_safe() {
+                Ok(mut ctx) => {
+                    ctx.hold_offers(&username);
+                    ctx.server_sender.clone()
+                }
+                Err(_) => continue,
+            };
+            if let Some(sender) = sender {
+                let _ = sender.send(ServerMessage::GetPeerAddress(username));
+            }
+        }
+    }
+
+    /// The connection `username` was offered uploads on has closed: send
+    /// the offers they had not answered again, on the connection that
+    /// replaced it or on the next one made.
+    pub(crate) fn resend_unanswered_offers(
+        client_context: &Arc<RwLock<ClientContext>>,
+        username: &str,
+    ) {
+        let held = client_context
+            .write_safe()
+            .is_ok_and(|mut ctx| ctx.hold_offers(username));
+        if held {
+            Self::send_held_offers(client_context, username);
+        }
+    }
+
+    /// A connection to `username` is up: send the offers held for them.
+    pub(crate) fn send_held_offers(
+        client_context: &Arc<RwLock<ClientContext>>,
+        username: &str,
+    ) {
+        let (registry, offers) = match client_context.write_safe() {
+            Ok(mut ctx) => {
+                (ctx.peer_registry.clone(), ctx.take_held_offers(username))
+            }
+            Err(_) => return,
+        };
+        if let Some(registry) = registry {
+            Self::send_offers(client_context, &registry, offers);
         }
     }
 
@@ -124,7 +234,7 @@ impl Client {
         };
         let bytes_sent = Arc::new(AtomicU64::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        ctx.active_uploads.insert(
+        ctx.track_active_upload(
             token,
             ActiveUpload {
                 username: job.downloader.clone(),
@@ -298,10 +408,15 @@ impl Client {
             }
         };
         let mut report = None;
+        let mut broken = None;
         if let Ok(mut ctx) = context.write_safe()
             && let Some(upload) = ctx.active_uploads.get_mut(&token)
         {
             let secs = upload.started.elapsed().as_secs_f64();
+            if matches!(status, UploadStatus::Failed(_)) {
+                broken =
+                    Some((upload.username.clone(), upload.filename.clone()));
+            }
             upload.status = status;
             if let Some(bytes) = streamed
                 && secs > 0.0
@@ -318,6 +433,11 @@ impl Client {
                 MessageFactory::build_send_upload_speed(speed),
             ));
         }
+        if let Some((downloader, filename)) = broken {
+            Self::reply_to_peer(context, &downloader, |_| {
+                MessageFactory::build_upload_failed_message(&filename)
+            });
+        }
         // The slot this transfer held is free now, so whoever is next in
         // line gets it without waiting for another request to arrive.
         Self::pump_upload_queue(context);
@@ -327,32 +447,15 @@ impl Client {
         client_context: Arc<RwLock<ClientContext>>,
         username: &str,
         filename: Option<&str>,
+        reason: Option<&str>,
     ) {
-        let failed_tokens = match client_context.read_safe() {
-            Ok(context) => {
-                collect_failed_tokens(&context.downloads, username, filename)
-            }
-            Err(e) => {
-                error!("[client] process_failed_uploads read: {}", e);
-                return;
-            }
-        };
-
-        if failed_tokens.is_empty() {
-            return;
-        }
-
         match client_context.write_safe() {
             Ok(mut context) => {
-                for token in failed_tokens {
-                    context.downloads.update_status(
-                        token,
-                        DownloadStatus::Failed(Some(
-                            "The upload failed on the other side".to_string(),
-                        )),
-                    );
-                    context.downloads.remove(token);
-                }
+                context.downloads.fail_and_forget_queued(
+                    username,
+                    filename,
+                    reason.unwrap_or("The upload failed on the other side"),
+                );
             }
             Err(e) => {
                 error!("[client] process_failed_uploads write: {}", e);

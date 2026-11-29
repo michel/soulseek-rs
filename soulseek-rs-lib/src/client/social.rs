@@ -5,8 +5,8 @@
 //! our password (142).
 
 use super::{
-    Client, Recommendation, Result, RoomTicker, RwLockExt, SimilarUser,
-    UserInterests, error,
+    Client, MutexExt, Recommendation, Result, RoomTicker, RwLockExt,
+    SimilarUser, SoulseekRs, UserInterests, error,
 };
 use crate::message::server::MessageFactory;
 
@@ -177,7 +177,7 @@ impl Client {
     /// [`crate::SoulseekRs::NotConnected`] when there is no server connection,
     /// or [`crate::SoulseekRs::LockPoisoned`] if the client state is poisoned.
     pub fn request_peer_info(&self, username: &str) -> Result<()> {
-        self.context.write_safe()?.invalidate_peer_info(username);
+        self.context.write_safe()?.expect_peer_info(username);
         let request = crate::message::peer::build_user_info_request();
         self.send_to_peer_or_queue(username, request)
     }
@@ -209,6 +209,9 @@ impl Client {
         username: &str,
         folder: &str,
     ) -> Result<()> {
+        self.context
+            .write_safe()?
+            .expect_folder_contents(username, folder);
         let request = crate::message::peer::build_folder_contents_request(
             crate::client::next_search_token(),
             folder,
@@ -515,14 +518,35 @@ impl Client {
         ))
     }
 
-    /// Change our account password (code 142).
+    /// Change our account password (code 142). Later logins use the new
+    /// password once the server echoes it back, which it does after storing
+    /// it; `Ok` only means the request went out.
     ///
     /// # Errors
     /// [`crate::SoulseekRs::NotConnected`] when there is no server connection.
     pub fn change_password(&self, password: &str) -> Result<()> {
+        // A change made while the session is down is dropped, and a caller
+        // that stores the password on `Ok` must not store that one.
+        if self.session.loss().is_some() {
+            return Err(SoulseekRs::NotConnected);
+        }
+        // Held across the send, so the echo cannot be read before the
+        // request it answers is on record.
+        let mut login = self.password.lock_safe()?;
         self.send_server_message(MessageFactory::build_change_password(
             password,
-        ))
+        ))?;
+        login.requested = Some(password.to_string());
+        Ok(())
+    }
+
+    /// Whether `password` is the one the server has confirmed: the password
+    /// this client now logs in with.
+    #[must_use]
+    pub fn password_change_confirmed(&self, password: &str) -> bool {
+        self.password
+            .lock_safe()
+            .is_ok_and(|login| login.current == password)
     }
 
     /// Send one private message to several users at once (code 149). Each

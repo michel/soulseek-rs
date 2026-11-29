@@ -1,9 +1,9 @@
 use super::{
-    Arc, Client, ClientContext, ClientOperation, ConnectionType, Download,
-    DownloadPeer, DownloadStatus, Duration, Instant, Peer, PeerMessage,
-    PeerRegistry, Receiver, RwLock, RwLockExt, ServerMessage,
-    build_search_response, debug, error, info, mpsc, next_connect_token,
-    thread, trace, warn,
+    Arc, Client, ClientContext, ClientOperation, ConnectionType, DownloadPeer,
+    DownloadStatus, Duration, Instant, Peer, PeerMessage, PeerRegistry,
+    Receiver, RwLock, RwLockExt, ServerMessage, build_search_response, debug,
+    error, info, mpsc, next_connect_token, next_download_token, thread, trace,
+    warn,
 };
 use crate::message::server::MessageFactory;
 use crate::peer::DownloadError;
@@ -21,10 +21,11 @@ const CONNECT_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// long queue is not pestered.
 const QUEUE_POSITION_INTERVAL: Duration = Duration::from_mins(5);
 
-/// How long a write to a child may block. The relay runs under the client
-/// context lock, so an unbounded write would freeze every other operation
-/// behind one child that stopped reading.
-const CHILD_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many lost uploaders one queue poll asks the server about. A long
+/// queue spans hundreds of them, and that many lookups in one burst, each
+/// followed by a dial, is what a server throttles and what fills the peer
+/// registry with connections it may not drop.
+pub(super) const QUEUE_POLL_LOOKUPS: usize = 64;
 
 impl Client {
     pub(crate) fn listen_to_client_operations(
@@ -43,6 +44,7 @@ impl Client {
                     Self::sweep_stale_offers(&client_context);
                     if let Ok(mut ctx) = client_context.write_safe() {
                         ctx.expire_pending_peer_messages(Instant::now());
+                        ctx.expire_peer_caches(Instant::now());
                         if let Some(branch) =
                             ctx.leaf.due_announcement(Instant::now())
                         {
@@ -115,6 +117,7 @@ impl Client {
                     operation @ (ClientOperation::DownloadFromPeer(..)
                     | ClientOperation::UpdateDownloadTokens(..)
                     | ClientOperation::StartUpload { .. }
+                    | ClientOperation::UploadRefused { .. }
                     | ClientOperation::QueueUpload { .. }) => {
                         Self::on_transfers(
                             operation,
@@ -138,6 +141,10 @@ impl Client {
                             obfuscated_port
                         );
 
+                        let polled =
+                            client_context.read_safe().is_ok_and(|ctx| {
+                                ctx.poll_lookups.contains(&username)
+                            });
                         // Port 0 is the server saying it does not know
                         // where this user listens (no SetWaitPort yet,
                         // or firewalled). It is not an address: caching
@@ -147,11 +154,16 @@ impl Client {
                         // floor. Leave those uploads queued for a later
                         // resolution instead.
                         //
-                        // The connect attempt further down still runs:
-                        // its failure is exactly what makes an
-                        // unreachable peer fall back to the
-                        // server-brokered path.
-                        if port == 0 {
+                        // The connect attempt further down still runs,
+                        // except for a user the queue poll asked about
+                        // and the server reports offline: its failure is
+                        // exactly what makes an unreachable peer fall
+                        // back to the server-brokered path.
+                        //
+                        // The queue poll asks about every uploader it has
+                        // lost, every few minutes: one of them being offline
+                        // is not news.
+                        if port == 0 && !polled {
                             warn!(
                                 "[client] server reports no listening port for {}",
                                 username
@@ -180,6 +192,13 @@ impl Client {
                                 host.clone(),
                                 port,
                             );
+                        }
+
+                        // 0.0.0.0 port 0 is a user who is not logged in.
+                        // Nothing answers a dial, so the queue poll's lookup
+                        // ends here and the next poll asks again.
+                        if polled && host == "0.0.0.0" && port == 0 {
+                            continue;
                         }
 
                         let peer_exists = match client_context.read_safe() {
@@ -221,11 +240,16 @@ impl Client {
                             );
                         }
                     }
-                    ClientOperation::UploadFailed(username, filename) => {
+                    ClientOperation::UploadFailed {
+                        username,
+                        filename,
+                        reason,
+                    } => {
                         Self::process_failed_uploads(
                             client_context.clone(),
                             &username,
                             Some(&filename),
+                            reason.as_deref(),
                         );
                     }
                     ClientOperation::PlaceInQueueUpdate {
@@ -375,6 +399,11 @@ impl Client {
                         }
                     }
                     ClientOperation::PeerConnected(username) => {
+                        // Reached, so the poll's lookup is over: from here
+                        // on a failure means what it always did.
+                        if let Ok(mut ctx) = client_context.write_safe() {
+                            ctx.poll_lookups.remove(&username);
+                        }
                         // A control connection just came up — one we dialled,
                         // or an inbound one the listener registered. Flush any
                         // downloads that were queued for this peer while it
@@ -421,6 +450,7 @@ impl Client {
                                 );
                             }
                         }
+                        Self::send_held_offers(&client_context, &username);
                     }
                     operation @ ClientOperation::IncomingSearch { .. } => {
                         Self::on_search(
@@ -718,7 +748,14 @@ impl Client {
 
     /// Ask every peer holding a queued download of ours where it sits. The
     /// answers arrive as `PlaceInQueueResponse` and land on the downloads.
-    fn poll_queue_positions(client_context: &Arc<RwLock<ClientContext>>) {
+    ///
+    /// A peer we hold no connection to is looked up on the server instead.
+    /// An uploader that restarted, or closed the connection along with its
+    /// queue, no longer knows our request, and the connection that comes
+    /// back sends it again.
+    pub(super) fn poll_queue_positions(
+        client_context: &Arc<RwLock<ClientContext>>,
+    ) {
         let (registry, queued) = match client_context.read_safe() {
             Ok(ctx) => (
                 ctx.peer_registry.clone(),
@@ -731,10 +768,10 @@ impl Client {
             Err(_) => return,
         };
         let Some(registry) = registry else { return };
+        let mut lookups = std::collections::HashSet::new();
         for (username, filename) in queued {
-            // Only over a connection we already hold: a peer we cannot reach
-            // is a connection problem, not a queue question.
             if !registry.contains(&username) {
+                lookups.insert(username);
                 continue;
             }
             let request =
@@ -742,6 +779,21 @@ impl Client {
             let _ = registry
                 .send_to_peer(&username, PeerMessage::SendMessage(request));
         }
+        let Ok(mut ctx) = client_context.write_safe() else {
+            return;
+        };
+        // Those the last poll did not get to go first, so a long list is
+        // worked through rather than sampled.
+        let mut lookups: Vec<String> = lookups.into_iter().collect();
+        lookups.sort_by_key(|username| ctx.poll_lookups.contains(username));
+        lookups.truncate(QUEUE_POLL_LOOKUPS);
+        if let Some(sender) = &ctx.server_sender {
+            for username in &lookups {
+                let _ = sender
+                    .send(ServerMessage::GetPeerAddress(username.clone()));
+            }
+        }
+        ctx.poll_lookups = lookups.into_iter().collect();
     }
 
     /// Tell the server whether we would take another child right now
@@ -769,7 +821,7 @@ impl Client {
     }
 
     /// Answer a peer with the message `build` derives from the client state.
-    fn reply_to_peer(
+    pub(in crate::client) fn reply_to_peer(
         client_context: &Arc<RwLock<ClientContext>>,
         requester_key: &str,
         build: impl FnOnce(&ClientContext) -> crate::message::Message,

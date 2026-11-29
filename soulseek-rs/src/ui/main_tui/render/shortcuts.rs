@@ -90,7 +90,7 @@ const HELP_RIGHT: &[(&str, &[(&str, &str)])] = &[
             ("p", "pause / resume"),
             ("x", "cancel"),
             ("r", "retry a failed one"),
-            ("d", "delete a queued or finished one"),
+            ("d", "delete a queued download or a finished one"),
             ("c", "clear every finished one"),
             ("C", "clear every one, cancelling the live ones"),
             ("b", "browse that user"),
@@ -166,7 +166,9 @@ fn settings_shortcuts(
                 SettingsRow::ChangePassword => ("Enter", "change password"),
                 SettingsRow::Logout => ("Enter", "log out"),
                 SettingsRow::DownloadDir => ("Enter", "edit folder"),
-                SettingsRow::UseUsernameDirs => ("Enter", "toggle option"),
+                SettingsRow::UseUsernameDirs | SettingsRow::UseRemoteDirs => {
+                    ("Enter", "toggle option")
+                }
                 SettingsRow::Share(_) => ("d", "remove share"),
             },
             ("a", "add share"),

@@ -11,6 +11,7 @@ use crate::client::ClientContext;
 use crate::message::server::MessageFactory;
 use crate::trace;
 use crate::types::{Download, DownloadStatus};
+use crate::utils::md5;
 use crate::utils::path::{PART_SUFFIX, expand_tilde};
 
 /// Read in 64 KiB slices: an eighth of the syscalls of the 8 KiB reads before,
@@ -78,14 +79,27 @@ fn extract_filename_from_path(full_path: &str) -> &str {
         .unwrap_or(full_path)
 }
 
-fn part_path(final_path: &str) -> String {
-    format!("{final_path}{PART_SUFFIX}")
+/// Named for its transfer, not only its basename: names like `01.flac` and
+/// `cover.jpg` recur, and resuming another download's partial would put its
+/// bytes at the front of this file.
+fn part_path(final_path: &str, download: &Download) -> String {
+    // Length prefixes keep field boundaries unambiguous for remote names.
+    let identity = format!(
+        "{}:{}:{}:{}:{}",
+        download.username.len(),
+        download.username,
+        download.filename.len(),
+        download.filename,
+        download.size
+    );
+    let digest = md5(&identity);
+    format!("{final_path}.{}{PART_SUFFIX}", &digest[..8])
 }
 
 pub fn part_path_of(download: &Download) -> Option<String> {
     resolve_download_path(download)
         .ok()
-        .map(|path| part_path(&path))
+        .map(|path| part_path(&path, download))
 }
 
 /// Where a download's bytes end up: its configured directory (falling back
@@ -128,6 +142,7 @@ fn resolve_download_path(download: &Download) -> Result<String, DownloadError> {
 /// behind what it managed to fetch and the next attempt can pick up from there.
 struct PartFile {
     file: File,
+    path: PathBuf,
     final_path: String,
     written: u64,
     expected: u64,
@@ -136,16 +151,15 @@ struct PartFile {
 impl PartFile {
     fn open(download: &Download) -> Result<Self, DownloadError> {
         let final_path = resolve_download_path(download)?;
-        let path = PathBuf::from(part_path(&final_path));
+        let path = PathBuf::from(part_path(&final_path, download));
 
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(DownloadError::FileWriteError)?;
         }
 
-        // A `.part` at or beyond the advertised size is restarted. We do not
-        // persist its username, full remote path, or prior expected size, so
-        // equality alone cannot prove that its bytes belong to this transfer.
+        // A partial at or past the full size is not a resume point: nothing
+        // is left to ask the peer for.
         let on_disk = fs::metadata(&path).map_or(0, |m| m.len());
         let written = if on_disk < download.size { on_disk } else { 0 };
 
@@ -158,6 +172,7 @@ impl PartFile {
 
         Ok(Self {
             file,
+            path,
             final_path,
             written,
             expected: download.size,
@@ -183,7 +198,7 @@ impl PartFile {
 
     fn discard(self) {
         drop(self.file);
-        let _ = fs::remove_file(part_path(&self.final_path));
+        let _ = fs::remove_file(self.path);
     }
 
     /// A short transfer is a failure, and the `.part` stays put so the next
@@ -196,7 +211,7 @@ impl PartFile {
             });
         }
         drop(self.file);
-        fs::rename(part_path(&self.final_path), &self.final_path)
+        fs::rename(self.path, &self.final_path)
             .map_err(DownloadError::FileWriteError)?;
         Ok(self.final_path)
     }
@@ -470,9 +485,11 @@ impl DownloadPeer {
         status: DownloadStatus,
     ) {
         let applied = client_context.write().is_ok_and(|mut context| {
-            context
-                .downloads
-                .update_status(download.token, status.clone())
+            context.downloads.update_status(
+                &download.username,
+                download.token,
+                status.clone(),
+            )
         });
         if applied {
             let _ = download.sender.send(status);
@@ -494,7 +511,8 @@ impl DownloadPeer {
                 .write()
                 .map_err(|_| DownloadError::LockPoisoned)?;
             let status = context
-                .get_download_by_token(download.token)
+                .downloads
+                .get(&download.username, download.token)
                 .map(|download| download.status.clone())
                 .ok_or(DownloadError::TokenNotFound(download.token))?;
 
@@ -517,10 +535,11 @@ impl DownloadPeer {
             }
 
             let final_path = part.finish()?;
-            if !context
-                .downloads
-                .update_status(download.token, DownloadStatus::Completed)
-            {
+            if !context.downloads.update_status(
+                &download.username,
+                download.token,
+                DownloadStatus::Completed,
+            ) {
                 return Err(DownloadError::TokenNotFound(download.token));
             }
             drop(context);
@@ -538,7 +557,8 @@ impl DownloadPeer {
             let status = client_context
                 .read()
                 .map_err(|_| DownloadError::LockPoisoned)?
-                .get_download_by_token(download.token)
+                .downloads
+                .get(&download.username, download.token)
                 .map(|download| download.status.clone())
                 .ok_or(DownloadError::TokenNotFound(download.token))?;
 
@@ -612,465 +632,4 @@ impl DownloadPeer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        DownloadError, DownloadPeer, PartFile, extract_filename_from_path,
-    };
-    use crate::client::ClientContext;
-    use crate::types::{Download, DownloadMetadata, DownloadStatus};
-    use std::sync::{Arc, RwLock, mpsc};
-
-    fn scratch_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("soulseek-part-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn download_into(dir: &std::path::Path, size: u64) -> Download {
-        Download {
-            username: "peer".to_string(),
-            filename: "file.bin".to_string(),
-            token: 1,
-            size,
-            download_directory: dir.display().to_string(),
-            status: DownloadStatus::Queued,
-            sender: mpsc::channel().0,
-            queue_position: None,
-            metadata: DownloadMetadata::default(),
-        }
-    }
-
-    #[test]
-    fn a_discarded_part_file_is_removed_from_disk() {
-        let dir = scratch_dir("discard");
-        let mut part = PartFile::open(&download_into(&dir, 8)).unwrap();
-        part.write(b"data").unwrap();
-        let path = dir.join("file.bin.part");
-        assert!(path.exists());
-
-        part.discard();
-
-        assert!(!path.exists());
-        assert!(!dir.join("file.bin").exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_pause_is_reported_so_the_stall_budget_restarts() {
-        let dir = scratch_dir("paused");
-        let mut download = download_into(&dir, 8);
-        download.status = DownloadStatus::Paused {
-            bytes_downloaded: 0,
-            total_bytes: 8,
-        };
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-        let resumer = {
-            let context = context.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                assert!(
-                    context
-                        .write()
-                        .unwrap()
-                        .downloads
-                        .resume_by_file("peer", "file.bin")
-                );
-            })
-        };
-
-        assert!(matches!(
-            DownloadPeer::wait_while_paused(&context, &download),
-            Ok(true)
-        ));
-        assert!(matches!(
-            DownloadPeer::wait_while_paused(&context, &download),
-            Ok(false)
-        ));
-        let _ = resumer.join();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_cancelled_download_stops_the_transfer_loop() {
-        let dir = scratch_dir("cancelled");
-        let mut download = download_into(&dir, 8);
-        download.status = DownloadStatus::Cancelled;
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-
-        assert!(matches!(
-            DownloadPeer::wait_while_paused(&context, &download),
-            Err(DownloadError::Cancelled)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_status_after_cancel_is_not_relayed_on_the_channel() {
-        let dir = scratch_dir("relay");
-        let (tx, rx) = mpsc::channel();
-        let mut download = download_into(&dir, 8);
-        download.sender = tx;
-        download.status = DownloadStatus::Cancelled;
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-
-        DownloadPeer::send_download_status(
-            &context,
-            &download,
-            DownloadStatus::InProgress {
-                bytes_downloaded: 4,
-                total_bytes: 8,
-                speed_bytes_per_sec: 1.0,
-            },
-        );
-
-        assert!(rx.try_recv().is_err(), "a cancelled row hears nothing more");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_pierced_short_transfer_reports_failure() {
-        let dir = scratch_dir("pierced-short-transfer");
-        let (sender, receiver) = mpsc::channel();
-        let mut download = download_into(&dir, 10);
-        download.sender = sender;
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client_stream =
-            std::net::TcpStream::connect(listener.local_addr().unwrap())
-                .unwrap();
-        let (mut uploader, _) = listener.accept().unwrap();
-        uploader
-            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-            .unwrap();
-        let peer = DownloadPeer::new(
-            download.username.clone(),
-            "127.0.0.1".into(),
-            0,
-            99,
-            false,
-            "me".into(),
-        );
-        let worker_context = context.clone();
-        let worker = std::thread::spawn(move || {
-            peer.download_file(worker_context, None, Some(client_stream))
-        });
-
-        // Drain the framed PierceFirewall request before sending the raw token.
-        let mut frame_len = [0u8; 4];
-        std::io::Read::read_exact(&mut uploader, &mut frame_len).unwrap();
-        let mut frame = vec![0; u32::from_le_bytes(frame_len) as usize];
-        std::io::Read::read_exact(&mut uploader, &mut frame).unwrap();
-
-        std::io::Write::write_all(&mut uploader, &download.token.to_le_bytes())
-            .unwrap();
-
-        let mut offset = [0u8; 8];
-        std::io::Read::read_exact(&mut uploader, &mut offset).unwrap();
-        assert_eq!(u64::from_le_bytes(offset), 0);
-        std::io::Write::write_all(&mut uploader, b"0123").unwrap();
-        std::net::TcpStream::shutdown(&uploader, std::net::Shutdown::Write)
-            .unwrap();
-        drop(uploader);
-
-        assert!(matches!(
-            worker.join().unwrap(),
-            Err(DownloadError::IncompleteDownload {
-                received: 4,
-                expected: 10
-            })
-        ));
-        assert!(matches!(
-            receiver.recv_timeout(std::time::Duration::from_secs(2)),
-            Ok(DownloadStatus::InProgress { .. })
-        ));
-        assert!(matches!(
-            receiver.recv_timeout(std::time::Duration::from_secs(2)),
-            Ok(DownloadStatus::Failed(_))
-        ));
-        assert!(matches!(
-            context
-                .read()
-                .unwrap()
-                .get_download_by_token(download.token)
-                .unwrap()
-                .status,
-            DownloadStatus::Failed(_)
-        ));
-        assert_eq!(std::fs::read(dir.join("file.bin.part")).unwrap(), b"0123");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_pierced_token_cannot_claim_another_peers_download() {
-        let dir = scratch_dir("token-peer-mismatch");
-        let mut download = download_into(&dir, 10);
-        download.username = "victim".into();
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client_stream =
-            std::net::TcpStream::connect(listener.local_addr().unwrap())
-                .unwrap();
-        let (mut attacker, _) = listener.accept().unwrap();
-        let peer = DownloadPeer::new(
-            "attacker".into(),
-            "127.0.0.1".into(),
-            0,
-            100,
-            false,
-            "me".into(),
-        );
-        let worker_context = context.clone();
-        let worker = std::thread::spawn(move || {
-            peer.download_file(worker_context, None, Some(client_stream))
-        });
-
-        let mut frame_len = [0u8; 4];
-        std::io::Read::read_exact(&mut attacker, &mut frame_len).unwrap();
-        let mut frame = vec![0; u32::from_le_bytes(frame_len) as usize];
-        std::io::Read::read_exact(&mut attacker, &mut frame).unwrap();
-        std::io::Write::write_all(&mut attacker, &download.token.to_le_bytes())
-            .unwrap();
-
-        assert!(matches!(
-            worker.join().unwrap(),
-            Err(DownloadError::TokenNotFound(1))
-        ));
-        assert!(!dir.join("file.bin.part").exists());
-        assert!(matches!(
-            context
-                .read()
-                .unwrap()
-                .get_download_by_token(download.token)
-                .unwrap()
-                .status,
-            DownloadStatus::Queued
-        ));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn start_transfer_refuses_a_cancelled_download() {
-        let dir = scratch_dir("refuse");
-        let mut download = download_into(&dir, 8);
-        download.status = DownloadStatus::Cancelled;
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut stream =
-            std::net::TcpStream::connect(listener.local_addr().unwrap())
-                .unwrap();
-        let _peer = listener.accept().unwrap();
-
-        let outcome =
-            DownloadPeer::start_transfer(download, &mut stream, &context);
-
-        assert!(matches!(outcome, Err(DownloadError::Cancelled)));
-        assert!(!dir.join("file.bin.part").exists(), "no .part is opened");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_directory_that_does_not_exist_yet_is_created_not_dodged() {
-        let dir = scratch_dir("fresh").join("Soulseek");
-
-        let mut part = PartFile::open(&download_into(&dir, 4)).unwrap();
-        part.write(b"data").unwrap();
-        let final_path = part.finish().unwrap();
-
-        assert_eq!(
-            std::path::Path::new(&final_path).parent(),
-            Some(dir.as_path()),
-            "the bytes belong in the configured directory, not its parent"
-        );
-        assert_eq!(std::fs::read(&final_path).unwrap(), b"data");
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    #[test]
-    fn a_partial_file_sets_the_resume_offset() {
-        let dir = scratch_dir("resume");
-        std::fs::write(dir.join("file.bin.part"), b"0123").unwrap();
-
-        let mut part = PartFile::open(&download_into(&dir, 10)).unwrap();
-        assert_eq!(part.written, 4, "resume from what is already on disk");
-
-        part.write(b"456789").unwrap();
-        let final_path = part.finish().unwrap();
-
-        assert_eq!(std::fs::read(&final_path).unwrap(), b"0123456789");
-        assert!(
-            !dir.join("file.bin.part").exists(),
-            "the .part is renamed, not left behind"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn an_unidentified_exact_size_partial_restarts_from_zero() {
-        // With no persisted transfer identity, length alone cannot distinguish
-        // a final write awaiting rename from unrelated same-sized content.
-        let dir = scratch_dir("complete");
-        std::fs::write(dir.join("file.bin.part"), b"0123456789").unwrap();
-
-        let mut part = PartFile::open(&download_into(&dir, 10)).unwrap();
-        assert_eq!(part.written, 0);
-        assert!(!part.is_complete());
-
-        part.write(b"abcdefghij").unwrap();
-        let final_path = part.finish().unwrap();
-        assert_eq!(std::fs::read(final_path).unwrap(), b"abcdefghij");
-        assert!(!dir.join("file.bin.part").exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn cancellation_while_a_complete_transfer_is_paused_discards_its_part() {
-        let dir = scratch_dir("cancel-paused-finish");
-        let mut download = download_into(&dir, 10);
-        let mut part = PartFile::open(&download).unwrap();
-        part.write(b"0123456789").unwrap();
-        download.status = DownloadStatus::Paused {
-            bytes_downloaded: 10,
-            total_bytes: 10,
-        };
-        let context = Arc::new(RwLock::new(ClientContext::new()));
-        context.write().unwrap().add_download(download.clone());
-        let worker_context = context.clone();
-        let worker_download = download.clone();
-
-        let worker = std::thread::spawn(move || {
-            DownloadPeer::finish_transfer(
-                &worker_context,
-                &worker_download,
-                part,
-            )
-        });
-
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(
-            context
-                .write()
-                .unwrap()
-                .downloads
-                .cancel_by_file(&download.username, &download.filename)
-                .is_some()
-        );
-
-        assert!(matches!(
-            worker.join().unwrap(),
-            Err(DownloadError::Cancelled)
-        ));
-        assert!(!dir.join("file.bin.part").exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn an_oversized_partial_file_restarts_from_zero() {
-        // Left over from a different transfer — not a valid resume point.
-        let dir = scratch_dir("stale");
-        std::fs::write(dir.join("file.bin.part"), vec![9u8; 40]).unwrap();
-
-        let mut part = PartFile::open(&download_into(&dir, 10)).unwrap();
-        assert_eq!(part.written, 0);
-
-        part.write(&(0..10).collect::<Vec<u8>>()).unwrap();
-        let final_path = part.finish().unwrap();
-        assert_eq!(
-            std::fs::read(final_path).unwrap(),
-            (0..10).collect::<Vec<u8>>()
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_truncated_transfer_fails_and_keeps_the_partial_file() {
-        let dir = scratch_dir("truncated");
-        let mut part = PartFile::open(&download_into(&dir, 10)).unwrap();
-        part.write(b"01234").unwrap();
-
-        assert!(matches!(
-            part.finish(),
-            Err(DownloadError::IncompleteDownload {
-                received: 5,
-                expected: 10
-            })
-        ));
-        assert_eq!(
-            std::fs::read(dir.join("file.bin.part")).unwrap(),
-            b"01234",
-            "the partial stays on disk for the next attempt"
-        );
-        assert!(!dir.join("file.bin").exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn overshoot_past_the_expected_size_is_dropped() {
-        let dir = scratch_dir("overshoot");
-        let mut part = PartFile::open(&download_into(&dir, 10)).unwrap();
-        part.write(&(0..12).collect::<Vec<u8>>()).unwrap();
-
-        assert!(part.is_complete());
-        assert_eq!(
-            std::fs::read(part.finish().unwrap()).unwrap(),
-            (0..10).collect::<Vec<u8>>()
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    // Streams the listener accepted arrive with no deadlines; without these a
-    // peer that sends a token and goes silent parks the transfer thread —
-    // socket and open .part file included — for the rest of the session.
-    #[test]
-    fn supplied_streams_get_transfer_deadlines() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let stream =
-            std::net::TcpStream::connect(listener.local_addr().unwrap())
-                .unwrap();
-
-        DownloadPeer::apply_transfer_deadlines(&stream).unwrap();
-
-        let secs = std::time::Duration::from_secs;
-        assert_eq!(stream.read_timeout().unwrap(), Some(secs(30)));
-        assert_eq!(stream.write_timeout().unwrap(), Some(secs(5)));
-    }
-
-    #[test]
-    fn test_establish_connection_invalid_address() {
-        let download_peer = DownloadPeer::new(
-            "user".to_string(),
-            "invalid-host".to_string(),
-            9999,
-            123,
-            false,
-            "own_user".to_string(),
-        );
-        let result = download_peer.establish_connection();
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_extract_filename_from_path() {
-        assert_eq!(extract_filename_from_path("/path/to/file.mp3"), "file.mp3");
-        assert_eq!(
-            extract_filename_from_path("C:\\path\\to\\file.mp3"),
-            "file.mp3"
-        );
-        assert_eq!(
-            extract_filename_from_path(
-                "@@bhfrv\\Soulseek Downloads\\complete\\Beatport Top Deep House (2021)\\michel test file.mp3"
-            ),
-            "michel test file.mp3"
-        );
-        assert_eq!(extract_filename_from_path("file.mp3"), "file.mp3");
-    }
-}
+mod tests;
