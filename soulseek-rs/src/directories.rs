@@ -193,6 +193,16 @@ mod tests {
     };
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    /// A directory string built the way the code under test builds it, so the
+    /// expectation carries the platform's separator.
+    fn joined(root: &str, parts: &[&str]) -> String {
+        parts
+            .iter()
+            .fold(std::path::PathBuf::from(root), |path, part| path.join(part))
+            .display()
+            .to_string()
+    }
+
     fn unique_temp_dir() -> std::path::PathBuf {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -310,13 +320,13 @@ mod tests {
                 true,
                 true,
             ),
-            "/dl/bob/@@share/Album_ One"
+            joined("/dl", &["bob", "@@share", "Album_ One"])
         );
         // Without the folders there is nothing to keep, and the download root
         // is still what gets created and written into.
         assert_eq!(
             download_dir_for("/dl", "bob", "track.flac", false, false),
-            "/dl"
+            joined("/dl", &[])
         );
     }
 
@@ -332,7 +342,10 @@ mod tests {
             false,
             true,
         );
-        assert_eq!(destination.directory, "/dl/@@share/Album_ One");
+        assert_eq!(
+            destination.directory,
+            joined("/dl", &["@@share", "Album_ One"])
+        );
         assert_eq!(
             destination.file,
             std::path::PathBuf::from(
@@ -350,7 +363,10 @@ mod tests {
             false,
             true,
         );
-        assert_eq!(destination.directory, "/dl/.._/.._/outside");
+        assert_eq!(
+            destination.directory,
+            joined("/dl", &[".._", ".._", "outside"])
+        );
         assert_eq!(
             destination.file,
             std::path::PathBuf::from("/dl/.._/.._/outside/evil.exe")
