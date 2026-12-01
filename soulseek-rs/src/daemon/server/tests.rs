@@ -288,6 +288,7 @@ fn daemon_with(token: &str, session: Arc<SilentSession>) -> Daemon {
         download_dir: Mutex::new("/tmp".to_string()),
         use_username_dirs: false,
         preserve_remote_dirs: false,
+        preserve_parent_dir: false,
         server: "server.invalid:2416".to_string(),
         token: token.to_string(),
         started: Instant::now(),

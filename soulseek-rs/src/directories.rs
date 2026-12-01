@@ -71,8 +71,11 @@ fn sanitize_path_component(name: &str) -> String {
 }
 
 /// Resolve the destination for a remote file, optionally adding its peer and
-/// path beneath the configured download root. Remote separators are normalized
-/// on every platform, and every peer-controlled component is sanitized.
+/// path beneath the configured download root. `preserve_remote_dirs` keeps the
+/// whole remote path; `preserve_parent_dir` keeps only the folder the file sits
+/// in, so an album arrives as one folder without the sharer's tree above it.
+/// Remote separators are normalized on every platform, and every
+/// peer-controlled component is sanitized.
 #[must_use]
 pub fn download_path_for(
     download_dir: &str,
@@ -80,6 +83,7 @@ pub fn download_path_for(
     remote_path: &str,
     per_user: bool,
     preserve_remote_dirs: bool,
+    preserve_parent_dir: bool,
 ) -> PathBuf {
     let mut path = expand_tilde(download_dir);
     if per_user {
@@ -95,6 +99,11 @@ pub fn download_path_for(
             components.iter().map(|part| sanitize_path_component(part)),
         );
     } else if let Some(name) = components.last() {
+        if preserve_parent_dir
+            && let Some(parent) = components.len().checked_sub(2)
+        {
+            path.push(sanitize_path_component(components[parent]));
+        }
         path.push(sanitize_path_component(name));
     } else {
         path.push("_");
@@ -162,24 +171,60 @@ mod tests {
     fn download_path_flags_compose_independently() {
         let remote = "@@share\\Music\\Artist\\Album\\track.flac";
         assert_eq!(
-            download_path_for("/dl", "bob", remote, false, false),
+            download_path_for("/dl", "bob", remote, false, false, false),
             std::path::PathBuf::from("/dl/track.flac")
         );
         assert_eq!(
-            download_path_for("/dl", "bob", remote, true, false),
+            download_path_for("/dl", "bob", remote, true, false, false),
             std::path::PathBuf::from("/dl/bob/track.flac")
         );
         assert_eq!(
-            download_path_for("/dl", "bob", remote, false, true),
+            download_path_for("/dl", "bob", remote, false, true, false),
             std::path::PathBuf::from(
                 "/dl/@@share/Music/Artist/Album/track.flac"
             )
         );
         assert_eq!(
-            download_path_for("/dl", "bob", remote, true, true),
+            download_path_for("/dl", "bob", remote, true, true, false),
             std::path::PathBuf::from(
                 "/dl/bob/@@share/Music/Artist/Album/track.flac"
             )
+        );
+    }
+
+    #[test]
+    fn preserve_parent_dir_keeps_only_the_containing_folder() {
+        let remote = "@@share\\Music\\Artist\\Album\\track.flac";
+        assert_eq!(
+            download_path_for("/dl", "bob", remote, false, false, true),
+            std::path::PathBuf::from("/dl/Album/track.flac")
+        );
+        assert_eq!(
+            download_path_for("/dl", "bob", remote, true, false, true),
+            std::path::PathBuf::from("/dl/bob/Album/track.flac")
+        );
+        // The full path already holds the parent, so it wins.
+        assert_eq!(
+            download_path_for("/dl", "bob", remote, false, true, true),
+            std::path::PathBuf::from(
+                "/dl/@@share/Music/Artist/Album/track.flac"
+            )
+        );
+        // A file shared from a root has no parent to keep.
+        assert_eq!(
+            download_path_for("/dl", "bob", "track.flac", false, false, true),
+            std::path::PathBuf::from("/dl/track.flac")
+        );
+        assert_eq!(
+            download_path_for(
+                "/dl",
+                "bob",
+                "..\\track.flac",
+                false,
+                false,
+                true
+            ),
+            std::path::PathBuf::from("/dl/.._/track.flac")
         );
     }
 
@@ -191,6 +236,7 @@ mod tests {
             "../../outside\\\\CON\\\\track.mp3",
             false,
             true,
+            false,
         );
         assert_eq!(
             path,
@@ -201,23 +247,23 @@ mod tests {
     #[test]
     fn a_hostile_username_cannot_leave_the_download_dir() {
         assert_eq!(
-            download_path_for("/dl", "../..", "track.mp3", true, false),
+            download_path_for("/dl", "../..", "track.mp3", true, false, false),
             std::path::PathBuf::from("/dl/.._.._/track.mp3")
         );
         assert_eq!(
-            download_path_for("/dl", "/tmp/x", "track.mp3", true, false),
+            download_path_for("/dl", "/tmp/x", "track.mp3", true, false, false),
             std::path::PathBuf::from("/dl/_tmp_x/track.mp3")
         );
         assert_eq!(
-            download_path_for("/dl", "..", "track.mp3", true, false),
+            download_path_for("/dl", "..", "track.mp3", true, false, false),
             std::path::PathBuf::from("/dl/.._/track.mp3")
         );
         assert_eq!(
-            download_path_for("/dl", "", "track.mp3", true, false),
+            download_path_for("/dl", "", "track.mp3", true, false, false),
             std::path::PathBuf::from("/dl/_/track.mp3")
         );
         assert_eq!(
-            download_path_for("/dl", "com1", "track.mp3", true, false),
+            download_path_for("/dl", "com1", "track.mp3", true, false, false),
             std::path::PathBuf::from("/dl/_com1/track.mp3")
         );
     }

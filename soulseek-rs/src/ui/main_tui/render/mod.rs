@@ -389,6 +389,16 @@ impl MainTui {
             }
             .to_string(),
         ));
+        lines.push(entry(
+            selected == SettingsRow::UseParentDir,
+            "Preserve parent directory ",
+            if settings.preserve_parent_dir {
+                "[x]"
+            } else {
+                "[ ]"
+            }
+            .to_string(),
+        ));
         lines.push(if settings.mode == SettingsMode::EditingDownloadDir {
             typing("Download folder: ", settings.input.clone())
         } else {

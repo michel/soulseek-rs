@@ -147,6 +147,18 @@ const SETTINGS: readonly Setting[] = [
     ),
   },
   {
+    key: 'preserve_parent_dir',
+    fallback: 'false',
+    body: (
+      <>
+        Keep only the folder the file sits in, so <code>@@share\Music\Album\track.flac</code>{' '}
+        lands at <code>Album/track.flac</code> under the download folder and a folder
+        download arrives as one folder. <code>preserve_remote_dirs</code> wins when both
+        are on. Also a toggle in the TUI Settings tab.
+      </>
+    ),
+  },
+  {
     key: 'max_concurrent_downloads',
     fallback: '20',
     body: <>Transfers allowed to run at once. The rest queue.</>,

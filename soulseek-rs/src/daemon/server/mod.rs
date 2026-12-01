@@ -40,6 +40,7 @@ pub struct Daemon {
     pub download_dir: Mutex<String>,
     pub use_username_dirs: bool,
     pub preserve_remote_dirs: bool,
+    pub preserve_parent_dir: bool,
     pub server: String,
     pub token: String,
     pub started: Instant,
@@ -444,6 +445,7 @@ impl Daemon {
             &params.filename,
             self.use_username_dirs,
             self.preserve_remote_dirs,
+            self.preserve_parent_dir,
         );
         let directory = destination
             .parent()

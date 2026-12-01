@@ -42,6 +42,7 @@ pub struct FileConfig {
     pub wishlist: Option<Vec<String>>,
     pub use_username_dirs: Option<bool>,
     pub preserve_remote_dirs: Option<bool>,
+    pub preserve_parent_dir: Option<bool>,
 }
 
 impl FileConfig {
@@ -63,6 +64,7 @@ impl FileConfig {
         "daemon_token",
         "use_username_dirs",
         "preserve_remote_dirs",
+        "preserve_parent_dir",
     ];
 
     /// The value of `key`, or `None` when it is unset or unknown. Lists are
@@ -92,6 +94,9 @@ impl FileConfig {
             }
             "preserve_remote_dirs" => {
                 self.preserve_remote_dirs.map(|v| v.to_string())
+            }
+            "preserve_parent_dir" => {
+                self.preserve_parent_dir.map(|v| v.to_string())
             }
             _ => None,
         }
@@ -190,6 +195,17 @@ impl FileConfig {
                     other => {
                         return Err(format!(
                             "use_username_dirs wants true or false, got '{other}'"
+                        ));
+                    }
+                });
+            }
+            "preserve_parent_dir" => {
+                self.preserve_parent_dir = Some(match value {
+                    "true" | "1" | "yes" => true,
+                    "false" | "0" | "no" => false,
+                    other => {
+                        return Err(format!(
+                            "preserve_parent_dir wants true or false, got '{other}'"
                         ));
                     }
                 });
@@ -312,6 +328,7 @@ pub struct Resolved {
     pub shared_dirs: Vec<String>,
     pub use_username_dirs: bool,
     pub preserve_remote_dirs: bool,
+    pub preserve_parent_dir: bool,
     pub max_concurrent_downloads: usize,
     pub search_timeout: u64,
     pub password_cmd: Option<String>,
@@ -367,6 +384,7 @@ pub fn resolve(cli: &crate::cli::Cli, file: &FileConfig) -> Resolved {
         shared_dirs: resolve_shared_dirs(cli, file, &download_dir),
         use_username_dirs: file.use_username_dirs.unwrap_or(false),
         preserve_remote_dirs: file.preserve_remote_dirs.unwrap_or(false),
+        preserve_parent_dir: file.preserve_parent_dir.unwrap_or(false),
         max_concurrent_downloads: cli
             .max_concurrent_downloads
             .or(file.max_concurrent_downloads)
@@ -599,6 +617,20 @@ mod tests {
     }
 
     #[test]
+    fn preserve_parent_dir_is_opt_in_and_settable() {
+        assert!(
+            !resolve(&bare_cli(), &FileConfig::default()).preserve_parent_dir
+        );
+        let mut file = FileConfig::default();
+        file.set("preserve_parent_dir", "true").expect("set");
+        assert_eq!(file.get("preserve_parent_dir").as_deref(), Some("true"));
+        assert!(resolve(&bare_cli(), &file).preserve_parent_dir);
+        file.set("preserve_parent_dir", "false").expect("set false");
+        assert!(!resolve(&bare_cli(), &file).preserve_parent_dir);
+        assert!(file.set("preserve_parent_dir", "maybe").is_err());
+    }
+
+    #[test]
     fn accept_children_round_trips_through_get_and_set() {
         let mut file = FileConfig::default();
         file.set("accept_children", "true").expect("set");
@@ -627,6 +659,7 @@ mod tests {
             wishlist: None,
             use_username_dirs: Some(false),
             preserve_remote_dirs: Some(false),
+            preserve_parent_dir: Some(false),
         };
         let resolved = resolve(&bare_cli(), &file);
         assert_eq!(resolved.username.as_deref(), Some("alice"));
