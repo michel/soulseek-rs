@@ -25,6 +25,7 @@ pub struct MainTui {
     download_dir: String,
     use_username_dirs: bool,
     preserve_remote_dirs: bool,
+    preserve_parent_dir: bool,
     search_timeout: Duration,
     spinner_state: usize,
     store: Option<StateStore>,
@@ -39,11 +40,13 @@ pub struct MainTui {
 }
 
 impl MainTui {
+    #[expect(clippy::too_many_arguments, reason = "one flag per layout option")]
     pub fn new(
         client: Arc<dyn SessionApi>,
         download_dir: String,
         use_username_dirs: bool,
         preserve_remote_dirs: bool,
+        preserve_parent_dir: bool,
         search_timeout: Duration,
         store: Option<StateStore>,
         config_path: Option<std::path::PathBuf>,
@@ -55,6 +58,7 @@ impl MainTui {
             search_timeout,
             use_username_dirs,
             preserve_remote_dirs,
+            preserve_parent_dir,
             spinner_state: 0,
             store,
             config_path,
@@ -265,6 +269,7 @@ pub fn launch_main_tui(
     download_dir: String,
     use_username_dirs: bool,
     preserve_remote_dirs: bool,
+    preserve_parent_dir: bool,
     search_timeout: Duration,
     store: Option<StateStore>,
     config_path: Option<std::path::PathBuf>,
@@ -275,6 +280,7 @@ pub fn launch_main_tui(
         download_dir,
         use_username_dirs,
         preserve_remote_dirs,
+        preserve_parent_dir,
         search_timeout,
         store,
         config_path,

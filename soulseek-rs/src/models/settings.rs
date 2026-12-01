@@ -40,6 +40,7 @@ pub enum SettingsRow {
     Logout,
     UseUsernameDirs,
     UseRemoteDirs,
+    UseParentDir,
     DownloadDir,
     /// Share path at this index.
     Share(usize),
@@ -83,6 +84,7 @@ pub struct SettingsState {
     pub share_dirs: Vec<String>,
     pub use_username_dirs: bool,
     pub preserve_remote_dirs: bool,
+    pub preserve_parent_dir: bool,
     /// Index into [`Self::rows`].
     pub selected: usize,
     pub mode: SettingsMode,
@@ -100,6 +102,7 @@ impl SettingsState {
         share_dirs: Vec<String>,
         use_username_dirs: bool,
         preserve_remote_dirs: bool,
+        preserve_parent_dir: bool,
     ) -> Self {
         Self {
             account,
@@ -107,6 +110,7 @@ impl SettingsState {
             share_dirs,
             use_username_dirs,
             preserve_remote_dirs,
+            preserve_parent_dir,
             selected: 0,
             mode: SettingsMode::Navigate,
             input: String::new(),
@@ -129,6 +133,7 @@ impl SettingsState {
         }
         rows.push(SettingsRow::UseUsernameDirs);
         rows.push(SettingsRow::UseRemoteDirs);
+        rows.push(SettingsRow::UseParentDir);
         rows.push(SettingsRow::DownloadDir);
         rows.extend((0..self.share_dirs.len()).map(SettingsRow::Share));
         rows
@@ -207,6 +212,10 @@ impl SettingsState {
             }
             SettingsRow::UseRemoteDirs => {
                 self.preserve_remote_dirs = !self.preserve_remote_dirs;
+                return SettingsAction::Apply;
+            }
+            SettingsRow::UseParentDir => {
+                self.preserve_parent_dir = !self.preserve_parent_dir;
                 return SettingsAction::Apply;
             }
             SettingsRow::DownloadDir => {
@@ -318,6 +327,7 @@ mod tests {
             account(),
             "/dl".into(),
             vec!["/dl".into(), "/music".into()],
+            false,
             false,
             false,
         )
@@ -515,6 +525,7 @@ mod tests {
             vec!["/music".into()],
             false,
             false,
+            false,
         );
         assert_eq!(
             s.rows(),
@@ -522,6 +533,7 @@ mod tests {
                 SettingsRow::ChangePassword,
                 SettingsRow::UseUsernameDirs,
                 SettingsRow::UseRemoteDirs,
+                SettingsRow::UseParentDir,
                 SettingsRow::DownloadDir,
                 SettingsRow::Share(0),
             ]
@@ -534,6 +546,10 @@ mod tests {
         assert_eq!(s.selected_row(), SettingsRow::UseRemoteDirs);
         assert_eq!(s.handle_key(key(KeyCode::Enter)), SettingsAction::Apply);
         assert!(s.preserve_remote_dirs);
+        s.handle_key(key(KeyCode::Down));
+        assert_eq!(s.selected_row(), SettingsRow::UseParentDir);
+        assert_eq!(s.handle_key(key(KeyCode::Enter)), SettingsAction::Apply);
+        assert!(s.preserve_parent_dir);
         s.handle_key(key(KeyCode::Down));
         assert_eq!(s.selected_row(), SettingsRow::DownloadDir);
     }

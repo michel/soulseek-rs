@@ -617,7 +617,8 @@ file, in that order of precedence. Flags work before or after the subcommand.
 | `--no-listener` / `--listener` | `SOULSEEK_NO_LISTENER`              | `disable_listener`           | listener on               |
 | —                              | —                                   | `accept_children`            | off                       |
 | —                              | —                                   | `use_username_dirs`          | off                       |
-| —                              | —                                   | `preserve_remote_dirs`            | off                       |
+| —                              | —                                   | `preserve_remote_dirs`       | off                       |
+| —                              | —                                   | `preserve_parent_dir`        | off                       |
 | `--max-concurrent-downloads`   | `SOULSEEK_MAX_CONCURRENT_DOWNLOADS` | `max_concurrent_downloads`   | `20`                      |
 | `--search-timeout`             | `SOULSEEK_SEARCH_TIMEOUT`           | `search_timeout`             | `10`                      |
 | `--daemon ADDR`                | `SOULSEEK_DAEMON`                   | `daemon`                     | local socket if one is up |
@@ -647,11 +648,16 @@ be able to dial in.
 beneath the download folder, including its share-root name. They compose independently: with both
 enabled, `bob`'s `@@abc\Music\Artist\Album\track.flac` lands at
 `<download_dir>/bob/@@abc/Music/Artist/Album/track.flac`; with only
-`preserve_remote_dirs`, the username folder is omitted.
+`preserve_remote_dirs`, the username folder is omitted. **Preserve parent
+directory** (`preserve_parent_dir`) keeps just the folder the file sits in, so
+the same track lands at `<download_dir>/Album/track.flac` and a folder download
+arrives as one folder; `preserve_remote_dirs` already includes the parent and
+wins when both are on.
 
-`config get` and `config set` cover the fourteen settings the file holds
+`config get` and `config set` cover the fifteen settings the file holds
 (`username`, `server`, `listener_port`, `disable_listener`, `accept_children`,
-`download_dir`, `use_username_dirs`, `preserve_remote_dirs`, `shared_dirs`,
+`download_dir`, `use_username_dirs`, `preserve_remote_dirs`,
+`preserve_parent_dir`, `shared_dirs`,
 `max_concurrent_downloads`, `search_timeout`, `password_cmd`, `daemon`,
 `daemon_token`), and list them back at you when you
 name something

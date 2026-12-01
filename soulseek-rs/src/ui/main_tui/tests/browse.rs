@@ -76,6 +76,7 @@ fn browse_downloads_use_the_username_and_remote_folder_options() {
             "/tmp".to_string(),
             use_username_dirs,
             preserve_remote_dirs,
+            false,
             Duration::from_secs(1),
             None,
             None,

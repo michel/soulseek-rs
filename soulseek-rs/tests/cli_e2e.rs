@@ -4045,6 +4045,25 @@ fn preserve_remote_dirs_nests_under_the_username_folder() {
 }
 
 #[test]
+fn preserve_parent_dir_keeps_only_the_folder_the_file_sits_in() {
+    let Some((target, record)) = download_with_layout(
+        "cli_e2e_sharer_parent",
+        "cli_e2e_parent_fetcher",
+        "cli_probe_parentdir",
+        "preserve_parent_dir = true\n",
+    ) else {
+        return;
+    };
+    assert_saved_at(
+        &record,
+        &target
+            .path()
+            .join("Album_ One")
+            .join("cli_probe_parentdir.bin"),
+    );
+}
+
+#[test]
 fn without_preserve_remote_dirs_a_download_stays_flat() {
     let Some((target, record)) = download_with_layout(
         "cli_e2e_sharer_flat",
