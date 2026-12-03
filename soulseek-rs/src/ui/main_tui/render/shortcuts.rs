@@ -400,6 +400,7 @@ impl MainTui {
                     ("Space", "select"),
                     ("Enter", "download"),
                     ("b", "browse owner"),
+                    ("f", "browse folder"),
                     ("c", "chat"),
                     ("/", "filter"),
                     ("a/A", "select all/none"),
