@@ -548,7 +548,7 @@ fn run_default_tui(
 
 /// Give the terminal back and let logging through again, on the way out.
 fn leave_terminal(result: CliResult) -> CliResult {
-    ratatui::restore();
+    crate::ui::restore_terminal();
     soulseek_rs::utils::logger::disable_buffering();
     result
 }
