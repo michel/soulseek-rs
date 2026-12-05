@@ -463,3 +463,105 @@ fn post_login_messages_carry_counts_and_conditional_wait_port() {
     let codes: Vec<u32> = no_listen.iter().map(code_of).collect();
     assert_eq!(codes, vec![35, 28]);
 }
+
+/// A connected actor over a real local socket the "server" side never reads,
+/// so the client's send buffer fills. Returns the server side to keep it open.
+fn actor_with_a_server_that_never_reads() -> (ServerActor, std::net::TcpStream)
+{
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = std::net::TcpStream::connect(addr).unwrap();
+    let (server_side, _) = listener.accept().unwrap();
+    client.set_nonblocking(true).unwrap();
+
+    let mut actor = parked_actor(addr.port());
+    actor.stream = Some(client);
+    actor.initialize_dispatcher();
+    let (tx, rx) = std::sync::mpsc::channel();
+    actor.dispatcher_receiver = Some(rx);
+    actor.dispatcher_sender = Some(tx);
+    actor.connection_state = ConnectionState::Connected;
+    (actor, server_side)
+}
+
+fn numbered_frame(n: u32, padding: usize) -> Message {
+    let mut message = Message::new();
+    message.write_int32(n).write_string(&"x".repeat(padding));
+    message
+}
+
+#[test]
+fn a_full_send_buffer_is_backpressure_not_a_dropped_session() {
+    let (mut actor, _server_side) = actor_with_a_server_that_never_reads();
+
+    for n in 0..1000u32 {
+        actor.send_message(numbered_frame(n, 4096));
+        assert!(
+            matches!(actor.connection_state, ConnectionState::Connected),
+            "session dropped after {n} messages"
+        );
+    }
+    assert!(
+        actor.pending_write_len() > 0,
+        "what the socket would not take must stay queued"
+    );
+}
+
+#[test]
+fn queued_frames_reach_the_server_whole_and_in_order() {
+    let (mut actor, mut server_side) = actor_with_a_server_that_never_reads();
+    let count = 1000u32;
+    for n in 0..count {
+        actor.send_message(numbered_frame(n, 4096));
+    }
+
+    // Now the server starts reading; ticks drain what is queued.
+    server_side
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let mut received = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let expected_frame = numbered_frame(0, 4096).get_buffer().len();
+    while received.len() < expected_frame * count as usize {
+        assert!(Instant::now() < deadline, "queue never drained");
+        actor.tick();
+        match std::io::Read::read(&mut server_side, &mut buf) {
+            Ok(0) => panic!("client closed the connection"),
+            Ok(n) => received.extend_from_slice(&buf[..n]),
+            Err(_) => {}
+        }
+    }
+    assert!(matches!(actor.connection_state, ConnectionState::Connected));
+    assert_eq!(actor.pending_write_len(), 0);
+
+    for (n, frame) in received.chunks(expected_frame).enumerate() {
+        assert_eq!(
+            frame,
+            &numbered_frame(n as u32, 4096).get_buffer()[..],
+            "frame {n} arrived out of order or torn"
+        );
+    }
+}
+
+#[test]
+fn a_server_that_never_reads_cannot_grow_the_queue_without_bound() {
+    let (mut actor, _server_side) = actor_with_a_server_that_never_reads();
+
+    let frame = 1024 * 1024;
+    let mut sent = 0;
+    while matches!(actor.connection_state, ConnectionState::Connected) {
+        assert!(
+            sent <= MAX_PENDING_WRITE + 8 * frame,
+            "queue grew past the ceiling without dropping the session"
+        );
+        actor.send_message(numbered_frame(0, frame));
+        sent += frame;
+    }
+    assert_eq!(actor.session.loss(), Some(SessionLoss::Disconnected));
+    assert_eq!(
+        actor.pending_write_len(),
+        0,
+        "a dropped session queues nothing"
+    );
+}
