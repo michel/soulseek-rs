@@ -71,6 +71,14 @@ const LOGIN_VERDICT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Cap on outbound bytes the server has not taken yet. A server that stops
+/// reading must not grow the queue without bound; past this the session is
+/// dropped, as a peer that stops reading is.
+const MAX_PENDING_WRITE: usize = 32 * 1024 * 1024;
+
+/// Most bytes one flush pushes, so a large backlog cannot starve reads.
+const FLUSH_BUDGET: usize = 256 * 1024;
+
 /// The server actor's mailbox. Marked non-exhaustive: each protocol message
 /// the client learns adds a variant, and that must not break callers.
 #[derive(Debug, Clone)]
@@ -296,6 +304,12 @@ pub struct ServerActor {
     dispatcher_receiver: Option<Receiver<ServerMessage>>,
     dispatcher_sender: Option<Sender<ServerMessage>>,
     queued_messages: Vec<ServerMessage>,
+    /// Bytes queued for the server. The stream is non-blocking, so a full send
+    /// buffer refuses writes with `WouldBlock`; that is backpressure, and the
+    /// rest drains on later ticks. `pending_sent` marks how much of the front
+    /// already went out, so draining does not shift the buffer on every write.
+    pending_write: Vec<u8>,
+    pending_sent: usize,
     shared_folder_count: u32,
     shared_file_count: u32,
     session: SessionWatch,
@@ -350,6 +364,8 @@ impl ServerActor {
             client_channel,
             self_handle: None,
             queued_messages: Vec::new(),
+            pending_write: Vec::new(),
+            pending_sent: 0,
             shared_folder_count,
             shared_file_count,
             session: SessionWatch::default(),
@@ -594,10 +610,10 @@ impl ServerActor {
         let Some(_live) = cancel.live() else {
             return;
         };
-        let Some(stream) = self.stream.as_mut() else {
+        if self.stream.is_none() {
             error!("[server] Cannot send message: stream is None");
             return;
-        };
+        }
 
         trace!(
             "[server] ➡ {:?}",
@@ -611,14 +627,81 @@ impl ServerActor {
                 .map_err(|e| e.to_string())
         );
 
-        if let Err(e) = stream.write_all(&message.get_buffer()) {
+        // Queue then drain, so frames always leave in order even when an
+        // earlier one is still partly buffered.
+        self.pending_write.extend_from_slice(&message.get_buffer());
+        self.flush_pending_write();
+    }
+
+    /// Bytes queued for the server that it has not taken yet.
+    const fn pending_write_len(&self) -> usize {
+        self.pending_write.len() - self.pending_sent
+    }
+
+    /// Push as much of the queue into the socket as it takes, up to
+    /// `FLUSH_BUDGET`. `WouldBlock` keeps the rest for the next tick; only a
+    /// real I/O error, or a queue the server never drains, disconnects.
+    fn flush_pending_write(&mut self) {
+        if self.pending_write_len() == 0 {
+            return;
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            return;
+        };
+
+        let mut budget = FLUSH_BUDGET;
+        let outcome = loop {
+            let end = self.pending_write.len().min(self.pending_sent + budget);
+            match stream.write(&self.pending_write[self.pending_sent..end]) {
+                Ok(0) => {
+                    break Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "server stopped accepting data",
+                    ));
+                }
+                Ok(n) => {
+                    self.pending_sent += n;
+                    budget -= n;
+                    if self.pending_sent == self.pending_write.len() {
+                        self.pending_write.clear();
+                        self.pending_sent = 0;
+                        break match stream.flush() {
+                            Err(e) if e.kind() != io::ErrorKind::WouldBlock => {
+                                Err(e)
+                            }
+                            _ => Ok(()),
+                        };
+                    }
+                    if budget == 0 {
+                        break Ok(());
+                    }
+                }
+                Err(ref e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    break Ok(());
+                }
+                Err(e) => break Err(e),
+            }
+        };
+
+        // Compact once the sent prefix is past half the buffer: cheap
+        // amortised, instead of a memmove of the whole queue per write.
+        if self.pending_sent > self.pending_write.len() / 2 {
+            self.pending_write.drain(..self.pending_sent);
+            self.pending_sent = 0;
+        }
+
+        if let Err(e) = outcome {
             error!("[server] Error writing message: {}. Disconnecting.", e);
             self.disconnect_with_error();
             return;
         }
 
-        if let Err(e) = stream.flush() {
-            error!("[server] Error flushing stream: {}. Disconnecting.", e);
+        if self.pending_write_len() > MAX_PENDING_WRITE {
+            error!(
+                "[server] Outbound queue stuck above {} bytes. Disconnecting.",
+                MAX_PENDING_WRITE
+            );
             self.disconnect_with_error();
         }
     }
@@ -652,6 +735,15 @@ impl ServerActor {
         self.dispatcher_sender = None;
         self.dispatcher_receiver = None;
         self.queued_messages.clear();
+        let unsent = self.pending_write_len();
+        if unsent > 0 {
+            warn!(
+                "[server] connection closed with {} queued bytes unsent",
+                unsent
+            );
+        }
+        self.pending_write = Vec::new();
+        self.pending_sent = 0;
         self.reader = MessageReader::new();
         if let Ok(mut ctx) = self.context.write_safe() {
             // A login accepted on a line that then dropped must not report
@@ -738,7 +830,9 @@ impl Actor for ServerActor {
             }
             ConnectionState::Connected => {
                 if self.stream.is_some() {
+                    self.flush_pending_write();
                     self.process_read();
+                    self.flush_pending_write();
                 }
             }
             ConnectionState::Disconnected => {}
