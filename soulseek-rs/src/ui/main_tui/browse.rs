@@ -107,23 +107,35 @@ impl MainTui {
         // Downloads need `&self.client` free of the browse borrow.
         match key.code {
             KeyCode::Enter if !row.is_folder => {
-                self.queue_browse_files(vec![(
-                    row.path.clone(),
-                    row.size.unwrap_or(0),
-                )]);
+                self.queue_browse_files(
+                    vec![(row.path.clone(), row.size.unwrap_or(0))],
+                    None,
+                );
                 return;
             }
             KeyCode::Char('d') => {
-                let files = if row.is_folder {
-                    self.state
+                if row.is_folder {
+                    let files = self
+                        .state
                         .browse
                         .active_tab()
                         .map(|b| b.folder_files(&row.path))
-                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    // "Music\\Artist\\Album" → Some("Music\\Artist")
+                    let above = row
+                        .path
+                        .rsplit_once('\\')
+                        .map(|(above, _)| above.to_string());
+                    self.queue_browse_files(
+                        files,
+                        Some(above.unwrap_or_default()),
+                    );
                 } else {
-                    vec![(row.path.clone(), row.size.unwrap_or(0))]
-                };
-                self.queue_browse_files(files);
+                    self.queue_browse_files(
+                        vec![(row.path.clone(), row.size.unwrap_or(0))],
+                        None,
+                    );
+                }
                 return;
             }
             _ => {}
@@ -209,7 +221,11 @@ impl MainTui {
     /// Queue downloads of `files` (path, size) from the active browse tab's user.
     ///
     /// Our own shares are already on this disk, so the own tab queues nothing.
-    fn queue_browse_files(&mut self, files: Vec<(String, u64)>) {
+    fn queue_browse_files(
+        &mut self,
+        files: Vec<(String, u64)>,
+        above: Option<String>,
+    ) {
         let Some(username) =
             self.state.browse.download_target().map(str::to_string)
         else {
@@ -225,12 +241,17 @@ impl MainTui {
         let preserve_remote_dirs = self.preserve_remote_dirs;
         thread::spawn(move || {
             for (path, size) in files {
+                let kept = above
+                    .as_deref()
+                    .filter(|_| !preserve_remote_dirs)
+                    .and_then(|above| path.strip_prefix(above))
+                    .map(|rest| rest.trim_start_matches('\\'));
                 let directory = crate::directories::download_path_for(
                     &download_dir,
                     &username,
-                    &path,
+                    kept.unwrap_or(&path),
                     use_username_dirs,
-                    preserve_remote_dirs,
+                    preserve_remote_dirs || kept.is_some(),
                 )
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new("."))
