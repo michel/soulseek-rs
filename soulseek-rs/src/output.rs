@@ -180,6 +180,9 @@ pub struct SearchRecord {
     pub size: u64,
     pub bitrate: Option<u32>,
     pub duration: Option<u32>,
+    /// Lossless audio, by extension or an advertised bit depth. Such files
+    /// often carry no bitrate, so this is what tells them from unknowns.
+    pub lossless: bool,
     pub free_slot: bool,
     /// The peer's free upload slots as it reported them, for a picker that
     /// wants to rank rather than just filter.
@@ -611,6 +614,7 @@ mod tests {
             size: 4096,
             bitrate: Some(320),
             duration: Some(210),
+            lossless: false,
             free_slot: true,
             slots: 1,
             speed: 1000,
@@ -661,6 +665,7 @@ mod tests {
         assert_eq!(json["size"], 4096);
         assert_eq!(json["bitrate"], 320);
         assert_eq!(json["duration"], 210);
+        assert_eq!(json["lossless"], false);
         assert_eq!(json["free_slot"], true);
         assert_eq!(json["slots"], 1);
         assert_eq!(json["speed"], 1000);

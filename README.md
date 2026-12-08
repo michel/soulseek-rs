@@ -35,7 +35,8 @@ enthusiasts to share niche music. This repository is that client plus
   `soulseek-rs-lib` and driven end to end against a real server, not a mock.
   See the [coverage table](docs/protocol-coverage.md)
 - **Search & download**: queue from the TUI or fetch in one command with `get`;
-  filter by bitrate, size, file type, free slots, or terms to exclude
+  filter by bitrate, lossless, size, file type, free slots, or terms to
+  exclude (see [Filtering results](#filtering-results))
 - **Wishlist**: `wish add` what nobody has today; `wish run` and
   `serve --wishlist` keep looking on the interval the server sets
 - **Sharing**: `shares add` a directory and your files show up in searches,
@@ -447,7 +448,7 @@ the message field empty. `serve`'s `status` is `queued`, `uploading`,
 
 | Command            | Extra fields                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `search`           | `duration`, `slots`, `speed`, `free_slot`                                                                                       |
+| `search`           | `duration`, `lossless`, `slots`, `speed`, `free_slot`                                                                           |
 | `browse`           | `directory`, `bitrate`, `duration`                                                                                                                     |
 | `download` / `get` | `user`, remote `path`, `size`, beside the local `file`                                                                          |
 | `whoami`           | `listening`, `listen_port`, `download_dir`, `privilege_seconds`                                                                 |
@@ -464,6 +465,44 @@ missing reply cannot be misread as a zero.
 `download --stdin` reads back either shape it emits: a JSON object per line,
 or tab-separated text whose first field is the user and last field is the
 path. That is why `search` and `browse` pipe straight into it.
+
+#### Filtering results
+
+`search`, `get` and `wish run` take the same filter flags. A result has to
+satisfy every flag you give:
+
+| Flag                 | Keeps                                                                       |
+| -------------------- | --------------------------------------------------------------------------- |
+| `--min-bitrate KBPS` | lossless files, and other files that report at least `KBPS`                 |
+| `--lossless`         | only lossless files                                                         |
+| `--extension EXT`    | only this file type (`flac`, `.mp3`, ...); repeat it to allow several types |
+| `--exclude TERM`     | results whose path does not contain `TERM`; repeat it for several terms     |
+| `--min-size BYTES`   | files of at least this size                                                 |
+| `--max-size BYTES`   | files of at most this size                                                  |
+| `--free-slots`       | only peers that have a free upload slot                                     |
+
+A file counts as lossless when its extension is a lossless format (FLAC, WAV,
+AIFF, APE, WavPack, TTA, DSF) or when the peer reports a bit depth for it,
+which peers only send for lossless audio. Many peers report no bitrate for
+lossless files, so `--min-bitrate` lets lossless files through on purpose.
+Any other file that reports no bitrate is dropped, because nothing shows that
+it is good enough. With `--json`, each result's `lossless` field shows what
+was decided.
+
+```bash
+# 320 kbps or better, lossless included
+soulseek-rs search "boards of canada" --min-bitrate 320
+
+# Lossless only
+soulseek-rs search "boards of canada" --lossless
+
+# High-bitrate MP3 only: the extension filter leaves the lossless files out
+soulseek-rs search "boards of canada" --min-bitrate 320 --extension mp3
+
+# Anything the flags cannot say, jq can: 256 kbps or better, or 24-bit FLAC
+soulseek-rs search "boards of canada" --json \
+  | jq -c 'select(.bitrate >= 256 or (.lossless and (.path | test("24.?bit"; "i"))))'
+```
 
 #### Recipes
 

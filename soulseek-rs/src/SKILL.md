@@ -94,11 +94,16 @@ that form; the columns are a subset of the JSON keys.
 Each entry lists the keys of the objects it prints.
 
 **`search <query>`** — one object per matching file:
-`user`, `path`, `size`, `bitrate`, `duration`, `free_slot`, `slots`, `speed`.
-Filters: `--min-bitrate <kbps>`, `--free-slots`, `--exclude <term>` (repeatable),
-`--extension <ext>` (repeatable, dot optional), `--min-size <bytes>`,
-`--max-size <bytes>`. Also `-n/--limit` (0 means all) and
+`user`, `path`, `size`, `bitrate`, `duration`, `lossless`, `free_slot`, `slots`,
+`speed`. Filters: `--min-bitrate <kbps>`, `--lossless`, `--free-slots`,
+`--exclude <term>` (repeatable), `--extension <ext>` (repeatable, dot optional),
+`--min-size <bytes>`, `--max-size <bytes>`. Also `-n/--limit` (0 means all) and
 `--sort best|size|bitrate|speed`. Every filter given has to be satisfied.
+`lossless` is true for a lossless extension (flac, wav, aiff, ape, wv, ...) or a
+reported bit depth. `--min-bitrate` always keeps lossless files, since peers often
+send no `bitrate` for them, and drops any other file whose `bitrate` is `null`.
+So "320 kbps or lossless" is just `--min-bitrate 320`; add `--extension mp3` to
+leave out the lossless files, or use `--lossless` for lossless only.
 Collects results for the whole `--search-timeout` window before printing
 anything.
 
@@ -377,7 +382,7 @@ jq -c 'select(.path | ascii_downcase | test("kalabrese"))' raw.ndjson \
 ```
 
 The search flags do the same job before the records are ever written:
-`--extension flac`, `--min-bitrate 320`, `--exclude live`, `--exclude snippet`,
+`--extension flac`, `--lossless`, `--min-bitrate 320`, `--exclude live`, `--exclude snippet`,
 `--free-slots`, `--min-size`. Use them freely; a filter is free and a result
 set is not.
 
