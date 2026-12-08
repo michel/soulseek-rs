@@ -87,7 +87,7 @@ pub fn inflate(input: &[u8]) -> Result<Vec<u8>> {
 /// gigabytes and take the process with it.
 pub fn inflate_limited(input: &[u8], max_out: usize) -> Result<Vec<u8>> {
     let mut r = BitReader::new(input.to_vec());
-    let cmf = r.read_byte()?;
+    let cmf = r.read_byte().map_err(SoulseekRs::CompressionError)?;
     let cm = cmf & 15; // Compression method
     if cm != 8 {
         // only CM=8 is supported
@@ -97,7 +97,7 @@ pub fn inflate_limited(input: &[u8], max_out: usize) -> Result<Vec<u8>> {
     if cinfo > 7 {
         return Err(SoulseekRs::CompressionError("invalid CINFO".to_string()));
     }
-    let flg = r.read_byte()?;
+    let flg = r.read_byte().map_err(SoulseekRs::CompressionError)?;
     if !(u32::from(cmf) * 256 + u32::from(flg)).is_multiple_of(31) {
         return Err(SoulseekRs::CompressionError(
             "CMF+FLG checksum failed".to_string(),
@@ -112,7 +112,8 @@ pub fn inflate_limited(input: &[u8], max_out: usize) -> Result<Vec<u8>> {
     let out = inflate_blocks(&mut r, max_out)
         .map_err(SoulseekRs::CompressionError)?;
     // `read_bytes` assembles little-endian; the zlib trailer is big-endian.
-    if r.read_bytes(4)?.swap_bytes() != adler32(&out) {
+    let trailer = r.read_bytes(4).map_err(SoulseekRs::CompressionError)?;
+    if trailer.swap_bytes() != adler32(&out) {
         return Err(SoulseekRs::CompressionError(
             "adler32 checksum failed".to_string(),
         ));
@@ -576,6 +577,20 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn a_truncated_stream_is_a_compression_error_not_a_string_conversion() {
+        let whole = deflate(b"hello world, hello world");
+        for cut in [0, 1, 2, whole.len() - 2] {
+            assert!(
+                matches!(
+                    inflate(&whole[..cut]),
+                    Err(SoulseekRs::CompressionError(_))
+                ),
+                "cut at {cut}"
+            );
+        }
+    }
 
     #[test]
     fn a_payload_that_expands_past_its_ceiling_is_refused() {
