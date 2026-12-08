@@ -24,7 +24,7 @@ const GLOBAL_KEYS: readonly (readonly [string, string])[] = [
   ['c', 'chat rooms'],
   ['m', 'compose a private message'],
   ['i', 'inbox (unread counter)'],
-  ['/', 'filter the current list'],
+  ['/', 'filter the current list; in Results, by bitrate too'],
   ['a / A', 'select all / none'],
   ['?', 'every key, grouped by pane'],
   ['q', 'quit'],
@@ -54,11 +54,22 @@ const ROOM_KEYS: readonly (readonly [string, string])[] = [
   ['m', 'message the member'],
 ]
 
+const RESULT_TERMS: readonly (readonly [string, string])[] = [
+  ['words', 'every word in the file name or the user'],
+  ['br>=320', '320 kbps or better, lossless included; also br:320'],
+  ['is:lossless', 'lossless files only: FLAC, WAV, AIFF, APE, WavPack'],
+  ['is:free', 'only peers with a free upload slot'],
+  ['ext:flac', 'only that file type; ext:flac,mp3 for several'],
+  ['-live', 'drop paths that contain the word'],
+  ['size>=20mb', 'size bounds, size<=1gb for the other end'],
+  ['sort:bitrate', 'lossless first, then by bitrate; or size, speed, best'],
+]
+
 const PANES: readonly { num?: number; title: string; body: string }[] = [
   {
     num: 2,
     title: 'Results',
-    body: 'Files from the network across the whole width, each name in a column of its own with its folder beside it, then size, user, bitrate, speed, free slots. Space selects, Enter queues a download. h/l or ←/→ scroll a long name and folder, 0 and $ jump to either end.',
+    body: 'Files from the network across the whole width, each name in a column of its own with its folder beside it, then size, user, bitrate, speed, free slots. A file that is lossless but reports no bitrate shows as lossless. / filters the list by words, bitrate, type and size, and sorts it. Space selects, a selects every row the filter shows, Enter queues a download. h/l or ←/→ scroll a long name and folder, 0 and $ jump to either end.',
   },
   {
     num: 1,
@@ -177,6 +188,45 @@ const Keys = () => (
         </div>
       </div>
     </Cols>
+
+    <SubHead eyebrow="filters · in the results pane" title="Ask for the quality you want, here too.">
+      Press <Code>/</Code> in Results and type. Plain words narrow by file name or user;
+      terms narrow the way <Code>search</Code>&rsquo;s flags do, through the same code, so
+      the TUI and the CLI keep the same files. <Code>Enter</Code> keeps the filter,{' '}
+      <Code>Esc</Code> clears it.
+    </SubHead>
+    <Cols start>
+      <div>
+        <Eyebrow className="mb-4 block">
+          filter terms <span className="text-muted">(press / in Results)</span>
+        </Eyebrow>
+        <div className="flex flex-col">
+          {RESULT_TERMS.map(([term, description]) => (
+            <KeyRow key={term} combo={term} description={description} />
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-4">
+        <Terminal
+          label="results filter"
+          lines={[
+            { t: 'cmd', text: '/aphex br>=320 -live sort:bitrate' },
+            { t: 'cm', text: '# 320 kbps or lossless, no live sets, best first' },
+            { t: 'cmd', text: '/is:lossless is:free' },
+            { t: 'cm', text: '# lossless, from peers who can send now' },
+          ]}
+        />
+        <Prose>
+          <p>
+            Terms combine with words and with each other. Sizes take <Code>k</Code>,{' '}
+            <Code>m</Code> or <Code>g</Code>, in the units the pane shows. A term you are
+            still typing, like <Code>br&gt;=</Code>, is ignored, so the list does not empty
+            out mid-word. Then <Code>a</Code> selects everything the filter shows and{' '}
+            <Code>Enter</Code> downloads it.
+          </p>
+        </Prose>
+      </div>
+    </Cols>
   </Section>
 )
 
@@ -262,7 +312,9 @@ const FromTheShell = () => (
           and <Code>--exclude</Code> drops a word in the path; repeat either for more.{' '}
           <Code>--min-size</Code> and <Code>--max-size</Code> set size bounds in bytes,{' '}
           <Code>--free-slots</Code> keeps peers that can send right away, and{' '}
-          <Code>--sort bitrate</Code> puts the highest bitrate first.
+          <Code>--sort bitrate</Code> puts lossless files first, then the highest bitrate.
+          The TUI&rsquo;s Results filter takes the same filters as terms, such as{' '}
+          <Code>br&gt;=320</Code> and <Code>is:lossless</Code>.
         </p>
         <p>
           Peers often report no bitrate for lossless files, so a bitrate floor lets every
