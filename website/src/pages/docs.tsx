@@ -235,6 +235,46 @@ const FromTheShell = () => (
         </p>
       </Prose>
     </Cols>
+
+    <SubHead eyebrow="filters · the right quality" title="Ask for the quality you want.">
+      <Code>search</Code>, <Code>get</Code> and <Code>wish run</Code> take the same filter
+      flags, and a result has to pass every one you give.
+    </SubHead>
+    <Cols start>
+      <Terminal
+        label="shell"
+        lines={[
+          { t: 'cmd', text: 'soulseek-rs search netlabel --min-bitrate 320' },
+          { t: 'cm', text: '# 320 kbps or better, lossless included' },
+          { t: 'cmd', text: 'soulseek-rs search netlabel --lossless' },
+          { t: 'cm', text: '# lossless only' },
+          { t: 'cmd', text: 'soulseek-rs search netlabel --min-bitrate 320 \\' },
+          { t: 'out', text: '    --extension mp3' },
+          { t: 'cm', text: '# high-bitrate MP3, no lossless' },
+          { t: 'cmd', text: 'soulseek-rs get netlabel --lossless --exclude live' },
+          { t: 'cm', text: '# fetch the best lossless studio copy' },
+        ]}
+      />
+      <Prose>
+        <p>
+          <Code>--min-bitrate</Code> sets a floor in kbps. <Code>--lossless</Code> keeps
+          FLAC, WAV, AIFF, APE and WavPack. <Code>--extension</Code> keeps one file type
+          and <Code>--exclude</Code> drops a word in the path; repeat either for more.{' '}
+          <Code>--min-size</Code> and <Code>--max-size</Code> set size bounds in bytes,{' '}
+          <Code>--free-slots</Code> keeps peers that can send right away, and{' '}
+          <Code>--sort bitrate</Code> puts the highest bitrate first.
+        </p>
+        <p>
+          Peers often report no bitrate for lossless files, so a bitrate floor lets every
+          lossless file through and only drops lossy files that are below it or report
+          nothing. A file counts as lossless by its extension, or when the peer reports a
+          bit depth for it. With <Code>--json</Code>, each result&rsquo;s{' '}
+          <Code>lossless</Code> field shows the verdict, for anything the flags can&rsquo;t
+          express in <Code>jq</Code>.
+        </p>
+      </Prose>
+    </Cols>
+
     <div className="mt-6">
       <Callout tone="warn" title="the one limit worth knowing up front">
         <p>
