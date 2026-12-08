@@ -467,7 +467,7 @@ pub enum SortKey {
     Best,
     /// Largest file first
     Size,
-    /// Highest bitrate first
+    /// Lossless first, then highest bitrate
     Bitrate,
     /// Fastest peer first
     Speed,
