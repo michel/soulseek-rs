@@ -80,6 +80,18 @@ const HELP_RIGHT: &[(&str, &[(&str, &str)])] = &[
             ("a / A", "select all / none"),
             ("Enter", "download the selection"),
             ("/", "filter, Enter keeps it, Esc clears"),
+            (
+                "  br>=320 is:lossless",
+                "320 kbps+ or lossless / lossless only",
+            ),
+            (
+                "  ext:flac -live is:free",
+                "one type / drop a term / free slot",
+            ),
+            (
+                "  size>=20mb sort:bitrate",
+                "size bound / order: size, speed",
+            ),
             ("b", "browse the owner"),
             ("c", "chat rooms"),
         ],

@@ -161,9 +161,7 @@ pub fn render_results_pane(
                     "[ ]"
                 };
 
-            let bitrate_str = file
-                .bitrate
-                .map_or_else(|| "-".to_string(), |br| format!("{br} kbps"));
+            let bitrate_str = bitrate_label(file);
 
             let speed_str = if file.speed > 0 {
                 let speed_mb = (f64::from(file.speed) / BYTES_PER_MB * 100.0)
@@ -213,9 +211,21 @@ pub fn render_results_pane(
     render_page(frame, table, area, table_state, start);
 }
 
+/// The Bitrate cell: the advertised bitrate, else `lossless` for a lossless
+/// file (peers often send no bitrate for those), else `-`.
+fn bitrate_label(file: &FileDisplayData) -> String {
+    match file.bitrate {
+        Some(kbps) => format!("{kbps} kbps"),
+        None if file.lossless => "lossless".to_string(),
+        None => "-".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ResultsPaneParams, render_results_pane, row_is_selected};
+    use super::{
+        ResultsPaneParams, bitrate_label, render_results_pane, row_is_selected,
+    };
     use crate::models::FileDisplayData;
     use ratatui::{Terminal, backend::TestBackend, widgets::TableState};
     use std::collections::HashSet;
@@ -371,5 +381,21 @@ mod tests {
         let original_indices = [2usize, 5];
         let selected: HashSet<usize> = [2, 5].into_iter().collect();
         assert!(!row_is_selected(9, Some(&original_indices), &selected));
+    }
+
+    #[test]
+    fn the_bitrate_cell_says_lossless_when_a_lossless_file_has_no_bitrate() {
+        let flac = FileDisplayData {
+            lossless: true,
+            ..file("album.flac")
+        };
+        let wav = FileDisplayData {
+            bitrate: Some(1411),
+            lossless: true,
+            ..file("rip.wav")
+        };
+        assert_eq!(bitrate_label(&flac), "lossless");
+        assert_eq!(bitrate_label(&wav), "1411 kbps");
+        assert_eq!(bitrate_label(&file("unknown.ogg")), "-");
     }
 }

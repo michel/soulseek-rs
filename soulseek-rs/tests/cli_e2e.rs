@@ -11,7 +11,10 @@
 
 mod common;
 
-use common::{CLI_ENV_VARS, Soulfind, free_port, login, settle, silent_peer};
+use common::{
+    CLI_ENV_VARS, Soulfind, cbr_mp3, flac_header, free_port, login, settle,
+    silent_peer,
+};
 use soulseek_rs::Client;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -1052,7 +1055,7 @@ impl FilterFixture {
     fn new(server: &TestServer, sharer: &str) -> (Self, Client) {
         let share = Scratch::new("filter-share");
         // The mp3 is a real 128 kbps stream so the bitrate filter has
-        // something to read. The flac is a real FLAC header, so the sharer
+        // something to read; ten frames land between SMALL and LARGE. The flac is a real FLAC header, so the sharer
         // advertises a bit depth and no bitrate for it, as real lossless
         // shares do. The ogg is padding of a known size with no attributes.
         std::fs::write(share.path().join("flt_alpha_keepme.mp3"), cbr_mp3(10))
@@ -1071,34 +1074,6 @@ impl FilterFixture {
         settle();
         (Self { _share: share }, client)
     }
-}
-
-/// A constant-bitrate MP3: `frames` MPEG-1 Layer III frames at 128 kbps and
-/// 44.1 kHz, 417 bytes each; ten of them land between the fixture's SMALL
-/// and LARGE sizes.
-fn cbr_mp3(frames: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    for _ in 0..frames {
-        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-        out.resize(out.len() + 413, 0);
-    }
-    out
-}
-
-/// A FLAC file's STREAMINFO header (44.1 kHz, stereo, 16 bits, ten seconds)
-/// padded to `size` bytes: enough for a share to advertise its sample rate
-/// and bit depth, and no bitrate, which is what lossless shares send.
-fn flac_header(size: usize) -> Vec<u8> {
-    let mut out = b"fLaC".to_vec();
-    out.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
-    out.extend_from_slice(&[0x10, 0x00, 0x10, 0x00]);
-    out.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-    let packed: u64 =
-        (44_100u64 << 44) | (1u64 << 41) | (15u64 << 36) | 0x0006_BAA8;
-    out.extend_from_slice(&packed.to_be_bytes());
-    out.extend_from_slice(&[0u8; 16]);
-    out.resize(size, 0);
-    out
 }
 
 /// Search for the fixture as a fresh user and return the matching file names,
@@ -1202,6 +1177,41 @@ fn lossless_keeps_only_lossless_files() {
     );
     assert_eq!(exit, EXIT_NO_RESULTS);
     assert!(none.is_empty());
+}
+
+#[test]
+fn sort_bitrate_puts_lossless_first_then_the_highest_bitrate() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_sort");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_sort_br",
+        &[
+            "--search-timeout",
+            "5",
+            "search",
+            "flt",
+            "--sort",
+            "bitrate",
+        ],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    let order: Vec<String> = records(&output)
+        .iter()
+        .filter_map(|line| line.split('\t').nth(3))
+        .filter_map(|path| path.rsplit(['/', '\\']).next())
+        .filter(|name| name.starts_with("flt_"))
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "flt_beta_skipme.flac",
+            "flt_alpha_keepme.mp3",
+            "flt_gamma_keepme.ogg"
+        ]
+    );
 }
 
 #[test]

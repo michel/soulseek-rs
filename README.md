@@ -192,6 +192,27 @@ either end. `PgUp`/`PgDn` scroll a chat log back through its history, and `?`
 shows every key for where you are. `s` starts a search, and `S` runs the
 highlighted one again.
 
+`/` in Results filters the list as you type; `Enter` keeps the filter and
+`Esc` clears it. Plain words have to appear in the file name or the user.
+Terms with a prefix do what `search`'s flags do, through the same code, so
+the TUI and the CLI keep the same files:
+
+| Term                         | Keeps                                    | CLI flag                  |
+| ---------------------------- | ---------------------------------------- | ------------------------- |
+| `br>=320` (or `br:320`)      | 320 kbps or better, lossless included    | `--min-bitrate 320`       |
+| `is:lossless`                | only lossless files                      | `--lossless`              |
+| `is:free`                    | only peers that have a free upload slot  | `--free-slots`            |
+| `ext:flac` (`ext:flac,mp3`)  | only these file types                    | `--extension flac`        |
+| `-live`                      | paths that do not contain `live`         | `--exclude live`          |
+| `size>=20mb`, `size<=1gb`    | files within these size bounds           | `--min-size`/`--max-size` |
+| `sort:bitrate`               | everything, ordered (also `size`, `speed`, `best`) | `--sort bitrate` |
+
+Terms and words combine: `/aphex br>=320 -live sort:bitrate`. Sizes take `k`,
+`m` or `g`, in the 1024-based units the pane shows. A term that is half typed
+or does not parse is ignored, so the list does not empty out while you type.
+The Bitrate column shows `lossless` for a lossless file that reports no
+bitrate. `a` selects every row the filter shows and `Enter` downloads them.
+
 `o` opens settings: who this session is logged in as and how much it shares,
 then the download and shared folders. `Enter` on a row acts on it — change the
 password (typed twice, so a typo cannot leave the account with one nobody
@@ -487,7 +508,8 @@ which peers only send for lossless audio. Many peers report no bitrate for
 lossless files, so `--min-bitrate` lets lossless files through on purpose.
 Any other file that reports no bitrate is dropped, because nothing shows that
 it is good enough. With `--json`, each result's `lossless` field shows what
-was decided.
+was decided. `--sort bitrate` puts lossless files first, then the rest by
+bitrate.
 
 ```bash
 # 320 kbps or better, lossless included
@@ -499,10 +521,16 @@ soulseek-rs search "boards of canada" --lossless
 # High-bitrate MP3 only: the extension filter leaves the lossless files out
 soulseek-rs search "boards of canada" --min-bitrate 320 --extension mp3
 
+# Best quality first: lossless, then the highest bitrate
+soulseek-rs search "boards of canada" --min-bitrate 320 --sort bitrate
+
 # Anything the flags cannot say, jq can: 256 kbps or better, or 24-bit FLAC
 soulseek-rs search "boards of canada" --json \
   | jq -c 'select(.bitrate >= 256 or (.lossless and (.path | test("24.?bit"; "i"))))'
 ```
+
+In the TUI, the Results filter (`/`) takes the same filters as terms such as
+`br>=320` and `is:lossless`; see [The TUI](#the-tui).
 
 #### Recipes
 

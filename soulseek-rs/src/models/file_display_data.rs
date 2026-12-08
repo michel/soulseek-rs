@@ -7,4 +7,7 @@ pub struct FileDisplayData {
     pub slots: u8,
     pub bitrate: Option<u32>,
     pub length_seconds: Option<u32>,
+    /// Lossless audio, by extension or an advertised bit depth; such files
+    /// often carry no bitrate.
+    pub lossless: bool,
 }

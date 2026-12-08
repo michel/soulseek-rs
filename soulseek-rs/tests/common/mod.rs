@@ -238,3 +238,30 @@ pub fn no_server(suite: &str) {
     );
     println!("{suite} skipped: no soulfind server (set SOULFIND_BIN to run)");
 }
+
+/// A constant-bitrate MP3: `frames` MPEG-1 Layer III frames at 128 kbps and
+/// 44.1 kHz, 417 bytes each, so a share advertises a 128 kbps bitrate.
+pub fn cbr_mp3(frames: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for _ in 0..frames {
+        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+        out.resize(out.len() + 413, 0);
+    }
+    out
+}
+
+/// A FLAC file's STREAMINFO header (44.1 kHz, stereo, 16 bits, ten seconds)
+/// padded to `size` bytes: enough for a share to advertise its sample rate
+/// and bit depth, and no bitrate, which is what lossless shares send.
+pub fn flac_header(size: usize) -> Vec<u8> {
+    let mut out = b"fLaC".to_vec();
+    out.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
+    out.extend_from_slice(&[0x10, 0x00, 0x10, 0x00]);
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    let packed: u64 =
+        (44_100u64 << 44) | (1u64 << 41) | (15u64 << 36) | 0x0006_BAA8;
+    out.extend_from_slice(&packed.to_be_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    out.resize(size, 0);
+    out
+}

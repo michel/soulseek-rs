@@ -58,6 +58,36 @@ fn extension_of(lowercase_path: &str) -> Option<&str> {
     name.rsplit_once('.').map(|(_, ext)| ext)
 }
 
+/// What filtering and ranking read of one result.
+///
+/// It is borrowed from whichever shape holds the result: a `search` record or
+/// a row in the window's Results pane. One rule for both is what keeps the
+/// CLI flags and the TUI's filter terms meaning the same thing.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts<'a> {
+    pub user: &'a str,
+    pub path: &'a str,
+    pub size: u64,
+    pub bitrate: Option<u32>,
+    pub lossless: bool,
+    pub free_slot: bool,
+    pub speed: u32,
+}
+
+impl<'a> From<&'a SearchRecord> for Facts<'a> {
+    fn from(record: &'a SearchRecord) -> Self {
+        Self {
+            user: &record.user,
+            path: &record.path,
+            size: record.size,
+            bitrate: record.bitrate,
+            lossless: record.lossless,
+            free_slot: record.free_slot,
+            speed: record.speed,
+        }
+    }
+}
+
 /// What to keep out of the raw result set. Every field is a further
 /// restriction: a candidate has to satisfy all of them.
 ///
@@ -81,7 +111,9 @@ pub struct Filter {
 }
 
 impl Filter {
-    fn keeps(&self, candidate: &SearchRecord) -> bool {
+    /// Whether `candidate` satisfies every restriction.
+    #[must_use]
+    pub fn keeps(&self, candidate: Facts<'_>) -> bool {
         if self.free_slots_only && !candidate.free_slot {
             return false;
         }
@@ -150,7 +182,7 @@ pub fn candidates(
                 slots: result.slots,
                 speed: result.speed,
             };
-            if filter.keeps(&candidate) {
+            if filter.keeps(Facts::from(&candidate)) {
                 out.push(candidate);
             }
         }
@@ -161,26 +193,35 @@ pub fn candidates(
 /// Order results. Every mode ends with the same user/path tiebreak so the
 /// output of two identical runs is identical.
 pub fn rank(items: &mut [SearchRecord], sort: SortKey) {
-    items.sort_by(|a, b| {
-        let primary = match sort {
-            SortKey::Best => b
-                .free_slot
-                .cmp(&a.free_slot)
-                .then_with(|| {
-                    b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0))
-                })
-                .then_with(|| b.speed.cmp(&a.speed))
-                .then_with(|| b.size.cmp(&a.size)),
-            SortKey::Size => b.size.cmp(&a.size),
-            SortKey::Bitrate => {
-                b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0))
-            }
-            SortKey::Speed => b.speed.cmp(&a.speed),
-        };
-        primary
-            .then_with(|| a.user.cmp(&b.user))
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    items.sort_by(|a, b| compare(sort, Facts::from(a), Facts::from(b)));
+}
+
+/// The order `rank` puts two results in: `a` before `b` is `Less`.
+#[must_use]
+pub fn compare(
+    sort: SortKey,
+    a: Facts<'_>,
+    b: Facts<'_>,
+) -> std::cmp::Ordering {
+    let primary = match sort {
+        SortKey::Best => b
+            .free_slot
+            .cmp(&a.free_slot)
+            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)))
+            .then_with(|| b.speed.cmp(&a.speed))
+            .then_with(|| b.size.cmp(&a.size)),
+        SortKey::Size => b.size.cmp(&a.size),
+        // Lossless first, since peers often send no bitrate for it; then the
+        // highest bitrate.
+        SortKey::Bitrate => b
+            .lossless
+            .cmp(&a.lossless)
+            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0))),
+        SortKey::Speed => b.speed.cmp(&a.speed),
+    };
+    primary
+        .then_with(|| a.user.cmp(b.user))
+        .then_with(|| a.path.cmp(b.path))
 }
 
 /// Where a remote file lands locally — the same rule the library applies, so

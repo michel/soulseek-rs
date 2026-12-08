@@ -102,7 +102,8 @@ Each entry lists the keys of the objects it prints.
 `lossless` is true for a lossless extension (flac, wav, aiff, ape, wv, ...) or a
 reported bit depth. `--min-bitrate` always keeps lossless files, since peers often
 send no `bitrate` for them, and drops any other file whose `bitrate` is `null`.
-So "320 kbps or lossless" is just `--min-bitrate 320`; add `--extension mp3` to
+`--sort bitrate` puts lossless files first. So "320 kbps or lossless" is just
+`--min-bitrate 320`; add `--extension mp3` to
 leave out the lossless files, or use `--lossless` for lossless only.
 Collects results for the whole `--search-timeout` window before printing
 anything.
