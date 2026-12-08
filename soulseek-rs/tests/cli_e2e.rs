@@ -1052,16 +1052,21 @@ impl FilterFixture {
     fn new(server: &TestServer, sharer: &str) -> (Self, Client) {
         let share = Scratch::new("filter-share");
         // The mp3 is a real 128 kbps stream so the bitrate filter has
-        // something to read; the others are padding of a known size.
+        // something to read. The flac is a real FLAC header, so the sharer
+        // advertises a bit depth and no bitrate for it, as real lossless
+        // shares do. The ogg is padding of a known size with no attributes.
         std::fs::write(share.path().join("flt_alpha_keepme.mp3"), cbr_mp3(10))
             .expect("share file");
-        for (name, size) in [
-            ("flt_beta_skipme.flac", Self::SMALL),
-            ("flt_gamma_keepme.ogg", Self::LARGE),
-        ] {
-            std::fs::write(share.path().join(name), vec![7u8; size])
-                .expect("share file");
-        }
+        std::fs::write(
+            share.path().join("flt_beta_skipme.flac"),
+            flac_header(Self::SMALL),
+        )
+        .expect("share file");
+        std::fs::write(
+            share.path().join("flt_gamma_keepme.ogg"),
+            vec![7u8; Self::LARGE],
+        )
+        .expect("share file");
         let client = server.client(sharer, vec![share.display()]);
         settle();
         (Self { _share: share }, client)
@@ -1077,6 +1082,22 @@ fn cbr_mp3(frames: usize) -> Vec<u8> {
         out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
         out.resize(out.len() + 413, 0);
     }
+    out
+}
+
+/// A FLAC file's STREAMINFO header (44.1 kHz, stereo, 16 bits, ten seconds)
+/// padded to `size` bytes: enough for a share to advertise its sample rate
+/// and bit depth, and no bitrate, which is what lossless shares send.
+fn flac_header(size: usize) -> Vec<u8> {
+    let mut out = b"fLaC".to_vec();
+    out.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
+    out.extend_from_slice(&[0x10, 0x00, 0x10, 0x00]);
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    let packed: u64 =
+        (44_100u64 << 44) | (1u64 << 41) | (15u64 << 36) | 0x0006_BAA8;
+    out.extend_from_slice(&packed.to_be_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    out.resize(size, 0);
     out
 }
 
@@ -1138,27 +1159,112 @@ fn extension_keeps_one_type_and_repeats_into_a_union() {
 }
 
 #[test]
-fn a_bitrate_floor_keeps_only_files_that_advertise_at_least_that_much() {
+fn a_bitrate_floor_keeps_lossy_files_at_or_above_it_and_every_lossless_one() {
     let server = server_or_skip!();
     let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_kbps");
 
-    // Only the mp3 carries a bitrate; the padding files have none and an
-    // unknown bitrate cannot satisfy a floor.
+    // The mp3 advertises 128 kbps; the flac advertises no bitrate but is
+    // lossless, so it clears any floor; the ogg advertises nothing and is
+    // not lossless, so an unknown bitrate cannot satisfy a floor.
     let (exit, enough) = filtered_names(
         &server,
         "cli_e2e_seek_kbps_128",
         &["--min-bitrate", "128"],
     );
     assert_eq!(exit, EXIT_OK);
-    assert_eq!(enough, ["flt_alpha_keepme.mp3"]);
+    assert_eq!(enough, ["flt_alpha_keepme.mp3", "flt_beta_skipme.flac"]);
 
-    let (exit, none) = filtered_names(
+    // Issue #208's ask: 320 kbps or better, lossless included.
+    let (exit, high) = filtered_names(
         &server,
         "cli_e2e_seek_kbps_320",
         &["--min-bitrate", "320"],
     );
+    assert_eq!(exit, EXIT_OK);
+    assert_eq!(high, ["flt_beta_skipme.flac"]);
+}
+
+#[test]
+fn lossless_keeps_only_lossless_files() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_lsls");
+
+    let (exit, names) =
+        filtered_names(&server, "cli_e2e_seek_lsls", &["--lossless"]);
+    assert_eq!(exit, EXIT_OK);
+    assert_eq!(names, ["flt_beta_skipme.flac"]);
+
+    // Like every filter, it narrows together with the others.
+    let (exit, none) = filtered_names(
+        &server,
+        "cli_e2e_seek_lsls_excl",
+        &["--lossless", "--exclude", "skipme"],
+    );
     assert_eq!(exit, EXIT_NO_RESULTS);
     assert!(none.is_empty());
+}
+
+#[test]
+fn search_json_says_which_results_are_lossless() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_json");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_json_lsls",
+        &["--search-timeout", "5", "--json", "search", "flt"],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    let by_name: std::collections::HashMap<String, serde_json::Value> =
+        records(&output)
+            .iter()
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()
+            })
+            .filter_map(|record| {
+                let path = record["path"].as_str()?.to_string();
+                let name = path.rsplit(['/', '\\']).next()?.to_string();
+                Some((name, record))
+            })
+            .collect();
+
+    let flac = &by_name["flt_beta_skipme.flac"];
+    assert_eq!(flac["lossless"], true);
+    assert!(flac["bitrate"].is_null(), "a FLAC share sends no bitrate");
+    let mp3 = &by_name["flt_alpha_keepme.mp3"];
+    assert_eq!(mp3["lossless"], false);
+    assert_eq!(mp3["bitrate"], 128);
+    assert_eq!(by_name["flt_gamma_keepme.ogg"]["lossless"], false);
+}
+
+#[test]
+fn get_with_a_bitrate_floor_fetches_a_lossless_file() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_getl");
+    let target = Scratch::new("lossless-downloads");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_getl",
+        &[
+            "--search-timeout",
+            "5",
+            "--download-dir",
+            &target.display(),
+            "get",
+            "flt",
+            "--min-bitrate",
+            "320",
+            "--timeout",
+            "30",
+        ],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    assert!(
+        target.path().join("flt_beta_skipme.flac").exists(),
+        "the flac is the only result over the floor; stdout: {}",
+        stdout(&output)
+    );
 }
 
 #[test]

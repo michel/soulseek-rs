@@ -488,9 +488,14 @@ pub enum Pick {
 /// `get` and `wish run` all narrow a result set the same way.
 #[derive(Args, Debug, Default, Clone)]
 pub struct FilterArgs {
-    /// Drop results below this bitrate in kbps
+    /// Drop results below this bitrate in kbps; lossless files always pass,
+    /// and any other file without a reported bitrate is dropped
     #[arg(long, value_name = "KBPS")]
     pub min_bitrate: Option<u32>,
+
+    /// Keep only lossless files (FLAC, WAV, AIFF, APE, WavPack, ...)
+    #[arg(long, action = ArgAction::SetTrue)]
+    pub lossless: bool,
 
     /// Keep only peers advertising a free upload slot
     #[arg(long, action = ArgAction::SetTrue)]
