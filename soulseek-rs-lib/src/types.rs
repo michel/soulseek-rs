@@ -20,12 +20,14 @@ pub struct File {
 /// clients built on this library. They are reserved in blocks of a hundred,
 /// so a client can number its own revisions within its block:
 ///
-/// | Minor       | Client                                 |
-/// |-------------|----------------------------------------|
-/// | 1 - 99      | unidentified (library default)         |
-/// | 100 - 199   | soulseek-rs reference client (CLI/TUI) |
-/// | 200 - 299   | [orf](https://github.com/M0Rf30/orf)   |
-/// | 9900 - 9999 | experimental testing and development   |
+/// | Minor       | Client                                          |
+/// |-------------|-------------------------------------------------|
+/// | 1           | unidentified (library default)                  |
+/// | 2           | soulseek-rs reference client, v14.1.1 - v21.0.0 |
+/// | 3 - 99      | unidentified                                    |
+/// | 100 - 199   | soulseek-rs reference client (CLI/TUI)          |
+/// | 200 - 299   | [orf](https://github.com/M0Rf30/orf)            |
+/// | 9900 - 9999 | experimental testing and development            |
 ///
 /// Building on this library? Keep [`ClientVersion::MAJOR`] and reserve the
 /// next free block for your client by commenting on
