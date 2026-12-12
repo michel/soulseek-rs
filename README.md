@@ -82,6 +82,9 @@ table and the handful of payload-level extras still open.
 
 - [seakarr](https://github.com/binhex/seakarr) — automated Soulseek music
   downloader with library quality upgrading.
+- [orf](https://github.com/M0Rf30/orf) — Soulseek client with a desktop app,
+  a daemon with a browser UI and slskd-compatible API, and MusicBrainz-driven
+  automation that tags and imports wanted releases into the library.
 
 Built something on the library? Open a PR to add it here, and reserve a block
 of client minor versions in
