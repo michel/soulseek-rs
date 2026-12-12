@@ -294,7 +294,7 @@ export const Community = () => {
             <p>
               Built something on <Code>soulseek-rs-lib</Code>? Open a pull request to get
               listed, and{' '}
-              <ExtLink href={LINKS.minorVersions}>reserve a client minor version</ExtLink>{' '}
+              <ExtLink href={LINKS.minorVersions}>reserve a block of client minor versions</ExtLink>{' '}
               so your project is identifiable on the network.
             </p>
           </Prose>

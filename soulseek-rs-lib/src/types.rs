@@ -17,15 +17,18 @@ pub struct File {
 /// <https://nicotine-plus.org/doc/SLSKPROTOCOL.html#major-versions>.
 ///
 /// Within the soulseek-rs major, minor versions identify the individual
-/// clients built on this library. Reserved minors:
+/// clients built on this library. They are reserved in blocks of a hundred,
+/// so a client can number its own revisions within its block:
 ///
-/// | Minor | Client                                        |
-/// |-------|-----------------------------------------------|
-/// | 1     | unidentified (library default)                |
-/// | 2     | soulseek-rs reference client (CLI/TUI)        |
+/// | Minor       | Client                                 |
+/// |-------------|----------------------------------------|
+/// | 1 - 99      | unidentified (library default)         |
+/// | 100 - 199   | soulseek-rs reference client (CLI/TUI) |
+/// | 200 - 299   | [orf](https://github.com/M0Rf30/orf)   |
+/// | 9900 - 9999 | experimental testing and development   |
 ///
-/// Building on this library? Keep [`ClientVersion::MAJOR`] and pick an
-/// unused minor for your client by opening an issue:
+/// Building on this library? Keep [`ClientVersion::MAJOR`] and reserve the
+/// next free block for your client by commenting on
 /// <https://github.com/michel/soulseek-rs/issues/12>.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientVersion {
@@ -35,14 +38,14 @@ pub struct ClientVersion {
 
 impl ClientVersion {
     /// The major version reserved for the soulseek-rs project. Clients
-    /// built on this library keep this major and pick their own
-    /// reserved minor version (see the table on [`ClientVersion`]).
+    /// built on this library keep this major and pick a minor version
+    /// from their own reserved block (see the table on [`ClientVersion`]).
     pub const MAJOR: u32 = 176;
 
     /// The version the soulseek-rs reference client (CLI/TUI) logs in with.
     pub const REFERENCE_CLIENT: Self = Self {
         major: Self::MAJOR,
-        minor: 2,
+        minor: 100,
     };
 }
 
