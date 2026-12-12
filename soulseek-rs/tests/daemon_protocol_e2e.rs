@@ -33,8 +33,6 @@ struct Daemon {
     child: Child,
     state: TempDir,
     port: u16,
-    /// Where peers reach the daemon, as opposed to control clients.
-    listener_port: u16,
     server: Soulfind,
 }
 
@@ -66,7 +64,6 @@ impl Daemon {
         let server = Soulfind::start()?;
         let state = tempfile::tempdir().ok()?;
         let port = free_port()?;
-        let listener_port = free_port()?;
 
         let mut command = cli_command(state.path());
         match config {
@@ -81,7 +78,7 @@ impl Daemon {
             "--password",
             "pw",
             "--listener-port",
-            &listener_port.to_string(),
+            "0",
             "--download-dir",
             state.path().join("downloads").to_str()?,
         ]);
@@ -104,7 +101,6 @@ impl Daemon {
             child,
             state,
             port,
-            listener_port,
             server,
         };
         daemon
@@ -158,6 +154,15 @@ impl Daemon {
             std::os::unix::net::UnixStream::connect(self.socket_path()).ok()?;
         let read = stream.try_clone().expect("a second handle");
         Some(Connection::from_parts(Box::new(read), Box::new(stream)))
+    }
+
+    /// Where peers reach the daemon, as opposed to control clients. Asked of
+    /// the daemon because it binds port 0, so only it knows which port it got.
+    fn listener_port(&self) -> u16 {
+        self.status()
+            .and_then(|status| status["listen_port"].as_u64())
+            .and_then(|port| u16::try_from(port).ok())
+            .expect("the port the daemon listens for peers on")
     }
 
     fn status(&self) -> Option<serde_json::Value> {
@@ -1091,7 +1096,7 @@ fn a_repeated_upload_request_keeps_one_row_and_can_be_cancelled() {
     // the queue stays exactly as the requests left it.
     let host = "127.0.0.1";
     let _online = silent_peer(host, daemon.server.port(), "repeater");
-    let mut peer = TcpStream::connect((host, daemon.listener_port))
+    let mut peer = TcpStream::connect((host, daemon.listener_port()))
         .expect("the daemon's peer listener");
     let init =
         soulseek_rs::message::server::MessageFactory::build_peer_init_message(
