@@ -23,14 +23,16 @@ use tempfile::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_soulseek-rs");
 
+/// Everything the daemon writes to stderr, in its state directory. Printed
+/// when a test fails, because assertions only show the client's side.
+const DAEMON_LOG: &str = "daemon.log";
+
 /// A daemon bound to loopback TCP as well as its socket, so both transports
 /// can be exercised against one session.
 struct Daemon {
     child: Child,
     state: TempDir,
     port: u16,
-    /// Where peers reach the daemon, as opposed to control clients.
-    listener_port: u16,
     server: Soulfind,
 }
 
@@ -62,7 +64,6 @@ impl Daemon {
         let server = Soulfind::start()?;
         let state = tempfile::tempdir().ok()?;
         let port = free_port()?;
-        let listener_port = free_port()?;
 
         let mut command = cli_command(state.path());
         match config {
@@ -77,12 +78,13 @@ impl Daemon {
             "--password",
             "pw",
             "--listener-port",
-            &listener_port.to_string(),
+            "0",
             "--download-dir",
             state.path().join("downloads").to_str()?,
         ]);
         command.args(extra);
         command.args([
+            "-vvvv",
             "daemon",
             "--bind",
             &format!("127.0.0.1:{port}"),
@@ -91,17 +93,19 @@ impl Daemon {
             "--upload-slots",
             "8",
         ]);
-        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let log = std::fs::File::create(state.path().join(DAEMON_LOG)).ok()?;
+        command.stdout(Stdio::null()).stderr(log);
         let child = command.spawn().ok()?;
 
         let daemon = Self {
             child,
             state,
             port,
-            listener_port,
             server,
         };
-        daemon.wait_until_ready()?;
+        daemon
+            .wait_until_ready()
+            .expect("the daemon never became ready");
         Some(daemon)
     }
 
@@ -152,6 +156,15 @@ impl Daemon {
         Some(Connection::from_parts(Box::new(read), Box::new(stream)))
     }
 
+    /// Where peers reach the daemon, as opposed to control clients. Asked of
+    /// the daemon because it binds port 0, so only it knows which port it got.
+    fn listener_port(&self) -> u16 {
+        self.status()
+            .and_then(|status| status["listen_port"].as_u64())
+            .and_then(|port| u16::try_from(port).ok())
+            .expect("the port the daemon listens for peers on")
+    }
+
     fn status(&self) -> Option<serde_json::Value> {
         let mut connection = self.connect_tcp()?;
         connection.authenticate(Some(&self.token()))?;
@@ -168,6 +181,12 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if std::thread::panicking() {
+            let log =
+                std::fs::read_to_string(self.state.path().join(DAEMON_LOG))
+                    .unwrap_or_else(|e| format!("unreadable: {e}"));
+            eprintln!("--- daemon log of the failed test ---\n{log}");
+        }
     }
 }
 
@@ -1077,7 +1096,7 @@ fn a_repeated_upload_request_keeps_one_row_and_can_be_cancelled() {
     // the queue stays exactly as the requests left it.
     let host = "127.0.0.1";
     let _online = silent_peer(host, daemon.server.port(), "repeater");
-    let mut peer = TcpStream::connect((host, daemon.listener_port))
+    let mut peer = TcpStream::connect((host, daemon.listener_port()))
         .expect("the daemon's peer listener");
     let init =
         soulseek_rs::message::server::MessageFactory::build_peer_init_message(
@@ -1108,7 +1127,7 @@ fn a_repeated_upload_request_keeps_one_row_and_can_be_cancelled() {
             uploads = listed_uploads(&mut connection);
             uploads.len() >= waiting
         }),
-        "the requests never reached the queue"
+        "the requests never reached the queue: {uploads:?}"
     );
     // Let any stragglers land before counting: the bug is rows appearing.
     std::thread::sleep(Duration::from_secs(1));
