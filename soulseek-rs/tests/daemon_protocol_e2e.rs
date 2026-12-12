@@ -23,6 +23,10 @@ use tempfile::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_soulseek-rs");
 
+/// Everything the daemon writes to stderr, in its state directory. Printed
+/// when a test fails, because assertions only show the client's side.
+const DAEMON_LOG: &str = "daemon.log";
+
 /// A daemon bound to loopback TCP as well as its socket, so both transports
 /// can be exercised against one session.
 struct Daemon {
@@ -83,6 +87,7 @@ impl Daemon {
         ]);
         command.args(extra);
         command.args([
+            "-vvvv",
             "daemon",
             "--bind",
             &format!("127.0.0.1:{port}"),
@@ -91,7 +96,8 @@ impl Daemon {
             "--upload-slots",
             "8",
         ]);
-        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let log = std::fs::File::create(state.path().join(DAEMON_LOG)).ok()?;
+        command.stdout(Stdio::null()).stderr(log);
         let child = command.spawn().ok()?;
 
         let daemon = Self {
@@ -101,7 +107,9 @@ impl Daemon {
             listener_port,
             server,
         };
-        daemon.wait_until_ready()?;
+        daemon
+            .wait_until_ready()
+            .expect("the daemon never became ready");
         Some(daemon)
     }
 
@@ -168,6 +176,12 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if std::thread::panicking() {
+            let log =
+                std::fs::read_to_string(self.state.path().join(DAEMON_LOG))
+                    .unwrap_or_else(|e| format!("unreadable: {e}"));
+            eprintln!("--- daemon log of the failed test ---\n{log}");
+        }
     }
 }
 
@@ -1108,7 +1122,7 @@ fn a_repeated_upload_request_keeps_one_row_and_can_be_cancelled() {
             uploads = listed_uploads(&mut connection);
             uploads.len() >= waiting
         }),
-        "the requests never reached the queue"
+        "the requests never reached the queue: {uploads:?}"
     );
     // Let any stragglers land before counting: the bug is rows appearing.
     std::thread::sleep(Duration::from_secs(1));
