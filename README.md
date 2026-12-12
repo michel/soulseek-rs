@@ -83,9 +83,10 @@ table and the handful of payload-level extras still open.
 - [seakarr](https://github.com/binhex/seakarr) — automated Soulseek music
   downloader with library quality upgrading.
 
-Built something on the library? Open a PR to add it here, and reserve a client
-minor version in [#12](https://github.com/michel/soulseek-rs/issues/12) so your
-project is identifiable on the network.
+Built something on the library? Open a PR to add it here, and reserve a block
+of client minor versions in
+[#12](https://github.com/michel/soulseek-rs/issues/12) so your project is
+identifiable on the network.
 
 ## Installation
 
