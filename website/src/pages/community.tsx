@@ -33,6 +33,17 @@ const ALTERNATIVES: readonly Alternative[] = [
     links: [{ label: 'SeeleSeek', href: LINKS.seeleseek }],
   },
   {
+    question: 'Want this library behind a window?',
+    answer: (
+      <>
+        orf is a desktop client for Linux built on <Code>soulseek-rs-lib</Code>, with the
+        same interface in the browser and a daemon that speaks slskd&rsquo;s API. It is
+        early, at 0.1, and GPL-3.0 licensed.
+      </>
+    ),
+    links: [{ label: 'orf', href: LINKS.orf }],
+  },
+  {
     question: 'Want feature completeness?',
     answer: (
       <>
@@ -294,7 +305,7 @@ export const Community = () => {
             <p>
               Built something on <Code>soulseek-rs-lib</Code>? Open a pull request to get
               listed, and{' '}
-              <ExtLink href={LINKS.minorVersions}>reserve a client minor version</ExtLink>{' '}
+              <ExtLink href={LINKS.minorVersions}>reserve a block of client minor versions</ExtLink>{' '}
               so your project is identifiable on the network.
             </p>
           </Prose>
@@ -304,7 +315,7 @@ export const Community = () => {
       <Section>
         <SectionHead
           eyebrow="what this is not"
-          title="Four good clients to point you elsewhere."
+          title="Five good clients to point you elsewhere."
         >
           soulseek-rs has no graphical interface. If one of these fits you better, use it.
         </SectionHead>
@@ -332,6 +343,16 @@ export const Community = () => {
             </div>
           ))}
         </div>
+      </Section>
+
+      <Section>
+        <SectionHead eyebrow="thanks" title="Tested against soulfind.">
+          soulfind is an open-source Soulseek server. The end-to-end suite logs in to a
+          local one, on our machines and in CI, so soulseek-rs is built against a real
+          server without touching the public network. Thank you to everyone who writes and
+          maintains it.
+        </SectionHead>
+        <Button href={LINKS.soulfind}>soulfind</Button>
       </Section>
 
       <Section band>

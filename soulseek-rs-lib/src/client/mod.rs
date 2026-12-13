@@ -282,8 +282,8 @@ pub struct ClientSettings {
     pub accept_children: bool,
     /// The version reported to the server on login. Defaults to the
     /// soulseek-rs major version with minor version 1 ("unidentified");
-    /// clients built on this library should reserve their own minor
-    /// version (see [`ClientVersion`]).
+    /// clients built on this library should reserve their own block of
+    /// minor versions (see [`ClientVersion`]).
     pub version: ClientVersion,
 }
 

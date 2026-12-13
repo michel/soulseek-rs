@@ -191,8 +191,6 @@ impl MainTui {
     }
 
     pub fn run(mut self, mut terminal: DefaultTerminal) -> Result<TuiExit> {
-        use ratatui::crossterm::{event::DisableMouseCapture, execute};
-
         // Run the event loop, then restore the terminal unconditionally: if the
         // loop returns early with an error the terminal must still be taken out
         // of raw mode / the alternate screen and mouse capture disabled, or the
@@ -200,8 +198,7 @@ impl MainTui {
         let result = self.run_event_loop(&mut terminal);
         self.save_persisted_state();
 
-        let _ = execute!(std::io::stdout(), DisableMouseCapture);
-        ratatui::restore();
+        crate::ui::restore_terminal();
         soulseek_rs::utils::logger::disable_buffering();
 
         result.map(|()| self.state.exit.unwrap_or(TuiExit::Quit))

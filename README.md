@@ -35,7 +35,8 @@ enthusiasts to share niche music. This repository is that client plus
   `soulseek-rs-lib` and driven end to end against a real server, not a mock.
   See the [coverage table](docs/protocol-coverage.md)
 - **Search & download**: queue from the TUI or fetch in one command with `get`;
-  filter by bitrate, size, file type, free slots, or terms to exclude
+  filter by bitrate, lossless, size, file type, free slots, or terms to
+  exclude (see [Filtering results](#filtering-results))
 - **Wishlist**: `wish add` what nobody has today; `wish run` and
   `serve --wishlist` keep looking on the interval the server sets
 - **Sharing**: `shares add` a directory and your files show up in searches,
@@ -82,9 +83,10 @@ table and the handful of payload-level extras still open.
 - [seakarr](https://github.com/binhex/seakarr) — automated Soulseek music
   downloader with library quality upgrading.
 
-Built something on the library? Open a PR to add it here, and reserve a client
-minor version in [#12](https://github.com/michel/soulseek-rs/issues/12) so your
-project is identifiable on the network.
+Built something on the library? Open a PR to add it here, and reserve a block
+of client minor versions in
+[#12](https://github.com/michel/soulseek-rs/issues/12) so your project is
+identifiable on the network.
 
 ## Installation
 
@@ -190,6 +192,27 @@ takes `↑`/`↓`, `Home`/`End`, `PgUp`/`PgDn` and the vim keys, and `h`/`l` or
 either end. `PgUp`/`PgDn` scroll a chat log back through its history, and `?`
 shows every key for where you are. `s` starts a search, and `S` runs the
 highlighted one again.
+
+`/` in Results filters the list as you type; `Enter` keeps the filter and
+`Esc` clears it. Plain words have to appear in the file name or the user.
+Terms with a prefix do what `search`'s flags do, through the same code, so
+the TUI and the CLI keep the same files:
+
+| Term                         | Keeps                                    | CLI flag                  |
+| ---------------------------- | ---------------------------------------- | ------------------------- |
+| `br>=320` (or `br:320`)      | 320 kbps or better, lossless included    | `--min-bitrate 320`       |
+| `is:lossless`                | only lossless files                      | `--lossless`              |
+| `is:free`                    | only peers that have a free upload slot  | `--free-slots`            |
+| `ext:flac` (`ext:flac,mp3`)  | only these file types                    | `--extension flac`        |
+| `-live`                      | paths that do not contain `live`         | `--exclude live`          |
+| `size>=20mb`, `size<=1gb`    | files within these size bounds           | `--min-size`/`--max-size` |
+| `sort:bitrate`               | everything, ordered (also `size`, `speed`, `best`) | `--sort bitrate` |
+
+Terms and words combine: `/aphex br>=320 -live sort:bitrate`. Sizes take `k`,
+`m` or `g`, in the 1024-based units the pane shows. A term that is half typed
+or does not parse is ignored, so the list does not empty out while you type.
+The Bitrate column shows `lossless` for a lossless file that reports no
+bitrate. `a` selects every row the filter shows and `Enter` downloads them.
 
 `o` opens settings: who this session is logged in as and how much it shares,
 then the download and shared folders. `Enter` on a row acts on it — change the
@@ -447,7 +470,7 @@ the message field empty. `serve`'s `status` is `queued`, `uploading`,
 
 | Command            | Extra fields                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `search`           | `duration`, `slots`, `speed`, `free_slot`                                                                                       |
+| `search`           | `duration`, `lossless`, `slots`, `speed`, `free_slot`                                                                           |
 | `browse`           | `directory`, `bitrate`, `duration`                                                                                                                     |
 | `download` / `get` | `user`, remote `path`, `size`, beside the local `file`                                                                          |
 | `whoami`           | `listening`, `listen_port`, `download_dir`, `privilege_seconds`                                                                 |
@@ -464,6 +487,51 @@ missing reply cannot be misread as a zero.
 `download --stdin` reads back either shape it emits: a JSON object per line,
 or tab-separated text whose first field is the user and last field is the
 path. That is why `search` and `browse` pipe straight into it.
+
+#### Filtering results
+
+`search`, `get` and `wish run` take the same filter flags. A result has to
+satisfy every flag you give:
+
+| Flag                 | Keeps                                                                       |
+| -------------------- | --------------------------------------------------------------------------- |
+| `--min-bitrate KBPS` | lossless files, and other files that report at least `KBPS`                 |
+| `--lossless`         | only lossless files                                                         |
+| `--extension EXT`    | only this file type (`flac`, `.mp3`, ...); repeat it to allow several types |
+| `--exclude TERM`     | results whose path does not contain `TERM`; repeat it for several terms     |
+| `--min-size BYTES`   | files of at least this size                                                 |
+| `--max-size BYTES`   | files of at most this size                                                  |
+| `--free-slots`       | only peers that have a free upload slot                                     |
+
+A file counts as lossless when its extension is a lossless format (FLAC, WAV,
+AIFF, APE, WavPack, TTA, DSF) or when the peer reports a bit depth for it,
+which peers only send for lossless audio. Many peers report no bitrate for
+lossless files, so `--min-bitrate` lets lossless files through on purpose.
+Any other file that reports no bitrate is dropped, because nothing shows that
+it is good enough. With `--json`, each result's `lossless` field shows what
+was decided. `--sort bitrate` puts lossless files first, then the rest by
+bitrate.
+
+```bash
+# 320 kbps or better, lossless included
+soulseek-rs search "boards of canada" --min-bitrate 320
+
+# Lossless only
+soulseek-rs search "boards of canada" --lossless
+
+# High-bitrate MP3 only: the extension filter leaves the lossless files out
+soulseek-rs search "boards of canada" --min-bitrate 320 --extension mp3
+
+# Best quality first: lossless, then the highest bitrate
+soulseek-rs search "boards of canada" --min-bitrate 320 --sort bitrate
+
+# Anything the flags cannot say, jq can: 256 kbps or better, or 24-bit FLAC
+soulseek-rs search "boards of canada" --json \
+  | jq -c 'select(.bitrate >= 256 or (.lossless and (.path | test("24.?bit"; "i"))))'
+```
+
+In the TUI, the Results filter (`/`) takes the same filters as terms such as
+`br>=320` and `is:lossless`; see [The TUI](#the-tui).
 
 #### Recipes
 

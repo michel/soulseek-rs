@@ -194,7 +194,7 @@ fn on_a_small_terminal_the_keys_list_stacks_and_scrolls() {
     // has to be tall enough to hold the taller column outright; in a
     // shorter one End follows the tail and the headings scroll off.
     press(&mut tui, KeyCode::End);
-    let screen = screen_sized(&mut tui, 160, 44);
+    let screen = screen_sized(&mut tui, 160, 47);
     let panes = row_with(&screen, "Panes");
     assert!(panes.contains("Searches"), "two columns: {panes}");
     assert!(screen.contains("Tab / Shift-Tab"), "{screen}");

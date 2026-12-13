@@ -36,7 +36,7 @@ The command you ran, what you expected, and what happened is plenty.
 `RUST_LOG=trace` output helps. Don't worry about polishing it.
 
 Built something on `soulseek-rs-lib`? Open a PR adding it to the README, and
-reserve a client minor version in
+reserve a block of client minor versions in
 [#12](https://github.com/michel/soulseek-rs/issues/12) so it's identifiable on
 the network.
 

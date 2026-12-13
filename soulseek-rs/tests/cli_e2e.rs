@@ -11,7 +11,10 @@
 
 mod common;
 
-use common::{CLI_ENV_VARS, Soulfind, free_port, login, settle, silent_peer};
+use common::{
+    CLI_ENV_VARS, Soulfind, cbr_mp3, flac_header, free_port, login, settle,
+    silent_peer,
+};
 use soulseek_rs::Client;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -1052,32 +1055,25 @@ impl FilterFixture {
     fn new(server: &TestServer, sharer: &str) -> (Self, Client) {
         let share = Scratch::new("filter-share");
         // The mp3 is a real 128 kbps stream so the bitrate filter has
-        // something to read; the others are padding of a known size.
+        // something to read; ten frames land between SMALL and LARGE. The flac is a real FLAC header, so the sharer
+        // advertises a bit depth and no bitrate for it, as real lossless
+        // shares do. The ogg is padding of a known size with no attributes.
         std::fs::write(share.path().join("flt_alpha_keepme.mp3"), cbr_mp3(10))
             .expect("share file");
-        for (name, size) in [
-            ("flt_beta_skipme.flac", Self::SMALL),
-            ("flt_gamma_keepme.ogg", Self::LARGE),
-        ] {
-            std::fs::write(share.path().join(name), vec![7u8; size])
-                .expect("share file");
-        }
+        std::fs::write(
+            share.path().join("flt_beta_skipme.flac"),
+            flac_header(Self::SMALL),
+        )
+        .expect("share file");
+        std::fs::write(
+            share.path().join("flt_gamma_keepme.ogg"),
+            vec![7u8; Self::LARGE],
+        )
+        .expect("share file");
         let client = server.client(sharer, vec![share.display()]);
         settle();
         (Self { _share: share }, client)
     }
-}
-
-/// A constant-bitrate MP3: `frames` MPEG-1 Layer III frames at 128 kbps and
-/// 44.1 kHz, 417 bytes each; ten of them land between the fixture's SMALL
-/// and LARGE sizes.
-fn cbr_mp3(frames: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    for _ in 0..frames {
-        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-        out.resize(out.len() + 413, 0);
-    }
-    out
 }
 
 /// Search for the fixture as a fresh user and return the matching file names,
@@ -1138,27 +1134,147 @@ fn extension_keeps_one_type_and_repeats_into_a_union() {
 }
 
 #[test]
-fn a_bitrate_floor_keeps_only_files_that_advertise_at_least_that_much() {
+fn a_bitrate_floor_keeps_lossy_files_at_or_above_it_and_every_lossless_one() {
     let server = server_or_skip!();
     let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_kbps");
 
-    // Only the mp3 carries a bitrate; the padding files have none and an
-    // unknown bitrate cannot satisfy a floor.
+    // The mp3 advertises 128 kbps; the flac advertises no bitrate but is
+    // lossless, so it clears any floor; the ogg advertises nothing and is
+    // not lossless, so an unknown bitrate cannot satisfy a floor.
     let (exit, enough) = filtered_names(
         &server,
         "cli_e2e_seek_kbps_128",
         &["--min-bitrate", "128"],
     );
     assert_eq!(exit, EXIT_OK);
-    assert_eq!(enough, ["flt_alpha_keepme.mp3"]);
+    assert_eq!(enough, ["flt_alpha_keepme.mp3", "flt_beta_skipme.flac"]);
 
-    let (exit, none) = filtered_names(
+    // Issue #208's ask: 320 kbps or better, lossless included.
+    let (exit, high) = filtered_names(
         &server,
         "cli_e2e_seek_kbps_320",
         &["--min-bitrate", "320"],
     );
+    assert_eq!(exit, EXIT_OK);
+    assert_eq!(high, ["flt_beta_skipme.flac"]);
+}
+
+#[test]
+fn lossless_keeps_only_lossless_files() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_lsls");
+
+    let (exit, names) =
+        filtered_names(&server, "cli_e2e_seek_lsls", &["--lossless"]);
+    assert_eq!(exit, EXIT_OK);
+    assert_eq!(names, ["flt_beta_skipme.flac"]);
+
+    // Like every filter, it narrows together with the others.
+    let (exit, none) = filtered_names(
+        &server,
+        "cli_e2e_seek_lsls_excl",
+        &["--lossless", "--exclude", "skipme"],
+    );
     assert_eq!(exit, EXIT_NO_RESULTS);
     assert!(none.is_empty());
+}
+
+#[test]
+fn sort_bitrate_puts_lossless_first_then_the_highest_bitrate() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_sort");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_sort_br",
+        &[
+            "--search-timeout",
+            "5",
+            "search",
+            "flt",
+            "--sort",
+            "bitrate",
+        ],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    let order: Vec<String> = records(&output)
+        .iter()
+        .filter_map(|line| line.split('\t').nth(3))
+        .filter_map(|path| path.rsplit(['/', '\\']).next())
+        .filter(|name| name.starts_with("flt_"))
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "flt_beta_skipme.flac",
+            "flt_alpha_keepme.mp3",
+            "flt_gamma_keepme.ogg"
+        ]
+    );
+}
+
+#[test]
+fn search_json_says_which_results_are_lossless() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_json");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_json_lsls",
+        &["--search-timeout", "5", "--json", "search", "flt"],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    let by_name: std::collections::HashMap<String, serde_json::Value> =
+        records(&output)
+            .iter()
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()
+            })
+            .filter_map(|record| {
+                let path = record["path"].as_str()?.to_string();
+                let name = path.rsplit(['/', '\\']).next()?.to_string();
+                Some((name, record))
+            })
+            .collect();
+
+    let flac = &by_name["flt_beta_skipme.flac"];
+    assert_eq!(flac["lossless"], true);
+    assert!(flac["bitrate"].is_null(), "a FLAC share sends no bitrate");
+    let mp3 = &by_name["flt_alpha_keepme.mp3"];
+    assert_eq!(mp3["lossless"], false);
+    assert_eq!(mp3["bitrate"], 128);
+    assert_eq!(by_name["flt_gamma_keepme.ogg"]["lossless"], false);
+}
+
+#[test]
+fn get_with_a_bitrate_floor_fetches_a_lossless_file() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_getl");
+    let target = Scratch::new("lossless-downloads");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_getl",
+        &[
+            "--search-timeout",
+            "5",
+            "--download-dir",
+            &target.display(),
+            "get",
+            "flt",
+            "--min-bitrate",
+            "320",
+            "--timeout",
+            "30",
+        ],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    assert!(
+        target.path().join("flt_beta_skipme.flac").exists(),
+        "the flac is the only result over the floor; stdout: {}",
+        stdout(&output)
+    );
 }
 
 #[test]

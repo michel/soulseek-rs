@@ -15,6 +15,7 @@ export const LINKS = {
   slskd: 'https://github.com/slskd/slskd',
   slsknet: 'https://www.slsknet.org',
   seeleseek: 'https://seeleseek.net',
+  orf: 'https://github.com/M0Rf30/orf',
   seakarr: 'https://github.com/binhex/seakarr',
   player: 'https://github.com/verncat/player',
   staccato: 'https://github.com/bladew0rks/staccato',

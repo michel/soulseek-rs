@@ -466,6 +466,7 @@ mod tests {
             slots: 2,
             bitrate: Some(320),
             length_seconds: Some(125),
+            lossless: false,
         };
         let text = lines_to_text(&build_result_info_lines(&file));
         assert!(text.starts_with("track.mp3\n@@x/Music/Album\n"), "{text}");

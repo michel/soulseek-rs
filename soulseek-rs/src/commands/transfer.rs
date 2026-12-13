@@ -21,6 +21,72 @@ use std::time::{Duration, Instant};
 /// Soulseek file attribute codes the network agrees on.
 pub const ATTR_BITRATE: u32 = 0;
 pub const ATTR_DURATION: u32 = 1;
+/// Bits per sample. Peers advertise it only for uncompressed and losslessly
+/// compressed audio, so its presence alone marks a file as lossless.
+pub const ATTR_BIT_DEPTH: u32 = 5;
+
+/// Extensions of lossless audio formats, lowercased and dotless.
+///
+/// A lossy container that can also hold lossless audio (`.m4a` carries ALAC
+/// or AAC) is left out: its name cannot say which one it holds.
+pub const LOSSLESS_EXTENSIONS: [&str; 10] = [
+    "flac", "wav", "wave", "aif", "aiff", "aifc", "ape", "wv", "tta", "dsf",
+];
+
+/// Whether a result is lossless audio: its extension is a lossless format,
+/// or the peer advertises a bit depth for it.
+///
+/// Many peers send no bitrate for lossless files, so this is what lets a
+/// bitrate floor keep them instead of dropping them as unknown.
+#[must_use]
+pub fn is_lossless<S: std::hash::BuildHasher>(
+    path: &str,
+    attribs: &HashMap<u32, u32, S>,
+) -> bool {
+    attribs.contains_key(&ATTR_BIT_DEPTH)
+        || extension_of(&path.to_lowercase())
+            .is_some_and(|ext| LOSSLESS_EXTENSIONS.contains(&ext))
+}
+
+/// The extension of the file a (lowercased) remote path names, without its
+/// dot. Remote paths use either separator, so both end a folder name.
+fn extension_of(lowercase_path: &str) -> Option<&str> {
+    let name = lowercase_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    name.rsplit_once('.').map(|(_, ext)| ext)
+}
+
+/// What filtering and ranking read of one result.
+///
+/// It is borrowed from whichever shape holds the result: a `search` record or
+/// a row in the window's Results pane. One rule for both is what keeps the
+/// CLI flags and the TUI's filter terms meaning the same thing.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts<'a> {
+    pub user: &'a str,
+    pub path: &'a str,
+    pub size: u64,
+    pub bitrate: Option<u32>,
+    pub lossless: bool,
+    pub free_slot: bool,
+    pub speed: u32,
+}
+
+impl<'a> From<&'a SearchRecord> for Facts<'a> {
+    fn from(record: &'a SearchRecord) -> Self {
+        Self {
+            user: &record.user,
+            path: &record.path,
+            size: record.size,
+            bitrate: record.bitrate,
+            lossless: record.lossless,
+            free_slot: record.free_slot,
+            speed: record.speed,
+        }
+    }
+}
 
 /// What to keep out of the raw result set. Every field is a further
 /// restriction: a candidate has to satisfy all of them.
@@ -30,7 +96,11 @@ pub const ATTR_DURATION: u32 = 1;
 /// search returns thousands of files and every one of them is tested.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
+    /// A bitrate floor in kbps. Lossless files pass it whatever they
+    /// advertise; any other file has to advertise at least this much.
     pub min_bitrate: Option<u32>,
+    /// Keep only lossless files, as [`is_lossless`] decides.
+    pub lossless_only: bool,
     pub free_slots_only: bool,
     /// Terms that must not appear anywhere in the remote path, lowercased.
     pub exclude: Vec<String>,
@@ -41,7 +111,9 @@ pub struct Filter {
 }
 
 impl Filter {
-    fn keeps(&self, candidate: &SearchRecord) -> bool {
+    /// Whether `candidate` satisfies every restriction.
+    #[must_use]
+    pub fn keeps(&self, candidate: Facts<'_>) -> bool {
         if self.free_slots_only && !candidate.free_slot {
             return false;
         }
@@ -51,10 +123,16 @@ impl Filter {
         if self.max_size.is_some_and(|max| candidate.size > max) {
             return false;
         }
-        // An unknown bitrate cannot satisfy a bitrate floor.
-        if self
-            .min_bitrate
-            .is_some_and(|min| candidate.bitrate.is_none_or(|have| have < min))
+        if self.lossless_only && !candidate.lossless {
+            return false;
+        }
+        // Lossless audio clears any bitrate floor: many peers send no bitrate
+        // for it, and what they do send says nothing about lost quality.
+        // Otherwise an unknown bitrate cannot satisfy a floor.
+        if !candidate.lossless
+            && self.min_bitrate.is_some_and(|min| {
+                candidate.bitrate.is_none_or(|have| have < min)
+            })
         {
             return false;
         }
@@ -67,11 +145,7 @@ impl Filter {
     }
 
     fn matches_extension(&self, lowercase_path: &str) -> bool {
-        let name = lowercase_path
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default();
-        let Some((_, actual)) = name.rsplit_once('.') else {
+        let Some(actual) = extension_of(lowercase_path) else {
             return false;
         };
         self.extensions.iter().any(|wanted| wanted == actual)
@@ -103,11 +177,12 @@ pub fn candidates(
                 size: file.size,
                 bitrate: file.attribs.get(&ATTR_BITRATE).copied(),
                 duration: file.attribs.get(&ATTR_DURATION).copied(),
+                lossless: is_lossless(&file.name, &file.attribs),
                 free_slot: result.slots > 0,
                 slots: result.slots,
                 speed: result.speed,
             };
-            if filter.keeps(&candidate) {
+            if filter.keeps(Facts::from(&candidate)) {
                 out.push(candidate);
             }
         }
@@ -118,26 +193,35 @@ pub fn candidates(
 /// Order results. Every mode ends with the same user/path tiebreak so the
 /// output of two identical runs is identical.
 pub fn rank(items: &mut [SearchRecord], sort: SortKey) {
-    items.sort_by(|a, b| {
-        let primary = match sort {
-            SortKey::Best => b
-                .free_slot
-                .cmp(&a.free_slot)
-                .then_with(|| {
-                    b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0))
-                })
-                .then_with(|| b.speed.cmp(&a.speed))
-                .then_with(|| b.size.cmp(&a.size)),
-            SortKey::Size => b.size.cmp(&a.size),
-            SortKey::Bitrate => {
-                b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0))
-            }
-            SortKey::Speed => b.speed.cmp(&a.speed),
-        };
-        primary
-            .then_with(|| a.user.cmp(&b.user))
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    items.sort_by(|a, b| compare(sort, Facts::from(a), Facts::from(b)));
+}
+
+/// The order `rank` puts two results in: `a` before `b` is `Less`.
+#[must_use]
+pub fn compare(
+    sort: SortKey,
+    a: Facts<'_>,
+    b: Facts<'_>,
+) -> std::cmp::Ordering {
+    let primary = match sort {
+        SortKey::Best => b
+            .free_slot
+            .cmp(&a.free_slot)
+            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)))
+            .then_with(|| b.speed.cmp(&a.speed))
+            .then_with(|| b.size.cmp(&a.size)),
+        SortKey::Size => b.size.cmp(&a.size),
+        // Lossless first, since peers often send no bitrate for it; then the
+        // highest bitrate.
+        SortKey::Bitrate => b
+            .lossless
+            .cmp(&a.lossless)
+            .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0))),
+        SortKey::Speed => b.speed.cmp(&a.speed),
+    };
+    primary
+        .then_with(|| a.user.cmp(b.user))
+        .then_with(|| a.path.cmp(b.path))
 }
 
 /// Where a remote file lands locally — the same rule the library applies, so
@@ -163,6 +247,7 @@ impl From<&FilterArgs> for Filter {
     fn from(args: &FilterArgs) -> Self {
         Self {
             min_bitrate: args.min_bitrate,
+            lossless_only: args.lossless,
             free_slots_only: args.free_slots,
             exclude: normalized(&args.exclude),
             extensions: normalized(&args.extension),
@@ -814,6 +899,71 @@ mod tests {
             paths_of(&candidates(&sample(), &filter)),
             ["b\\best.mp3", "c\\good.mp3"]
         );
+    }
+
+    /// One peer sharing lossless files three ways: a FLAC with no bitrate, a
+    /// WAV with one, and a file whose name says nothing but whose bit depth
+    /// does; beside a lossy file with no bitrate.
+    fn lossless_sample() -> Vec<SearchResult> {
+        let mut deep = file("d\\master.bin", 30, None);
+        deep.attribs.insert(ATTR_BIT_DEPTH, 24);
+        vec![result(
+            "hifi",
+            1,
+            700,
+            vec![
+                file("d\\album.FLAC", 40, None),
+                file("d\\rip.wav", 60, Some(1411)),
+                deep,
+                file("d\\mystery.ogg", 20, None),
+            ],
+        )]
+    }
+
+    #[test]
+    fn lossless_files_clear_any_bitrate_floor_even_without_a_bitrate() {
+        let mut results = sample();
+        results.extend(lossless_sample());
+        let filter = filter(|a| a.min_bitrate = Some(320));
+        assert_eq!(
+            paths_of(&candidates(&results, &filter)),
+            [
+                "b\\best.mp3",
+                "d\\album.FLAC",
+                "d\\rip.wav",
+                "d\\master.bin"
+            ]
+        );
+    }
+
+    #[test]
+    fn lossless_keeps_only_lossless_files_whatever_their_bitrate() {
+        let mut results = sample();
+        results.extend(lossless_sample());
+        let filter = filter(|a| a.lossless = true);
+        assert_eq!(
+            paths_of(&candidates(&results, &filter)),
+            ["d\\album.FLAC", "d\\rip.wav", "d\\master.bin"]
+        );
+    }
+
+    #[test]
+    fn lossless_is_reported_on_each_candidate() {
+        let found = candidates(&lossless_sample(), &Filter::default());
+        let flags: Vec<bool> = found.iter().map(|c| c.lossless).collect();
+        assert_eq!(flags, [true, true, true, false]);
+    }
+
+    #[test]
+    fn is_lossless_reads_the_extension_or_a_bit_depth() {
+        let none = HashMap::new();
+        assert!(is_lossless("@@music\\a\\01.flac", &none));
+        assert!(is_lossless("@@music/a/01.AIFF", &none));
+        assert!(!is_lossless("@@music\\a\\01.mp3", &none));
+        assert!(!is_lossless("@@music\\a\\01.m4a", &none));
+        assert!(!is_lossless("@@music\\flac.dir\\readme", &none));
+        let deep = HashMap::from([(ATTR_BIT_DEPTH, 16)]);
+        assert!(is_lossless("@@music\\a\\01.m4a", &deep));
     }
 
     #[test]

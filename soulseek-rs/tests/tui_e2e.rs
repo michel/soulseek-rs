@@ -14,7 +14,7 @@
 
 mod common;
 
-use common::{CLI_ENV_VARS, Soulfind, free_port, settle};
+use common::{CLI_ENV_VARS, Soulfind, cbr_mp3, flac_header, free_port, settle};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -108,6 +108,43 @@ impl Window {
             assert!(Instant::now() <= deadline, "{what}:\n{screen}");
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.press(KeyCode::Char(c));
+        }
+    }
+
+    /// Replace the Results filter with `query` and keep it, as a user does:
+    /// `/`, `Esc` to clear what was there, `/` again, the query, `Enter`.
+    fn filter_results(&mut self, query: &str) {
+        self.press(KeyCode::Char('2'));
+        self.press(KeyCode::Char('/'));
+        self.press(KeyCode::Esc);
+        self.press(KeyCode::Char('/'));
+        self.type_text(query);
+        self.press(KeyCode::Enter);
+    }
+
+    /// File names the Results pane shows, in the order it shows them: the
+    /// filtered view when a filter is set.
+    fn shown_names(&self) -> Vec<String> {
+        let state = self.tui.state();
+        let rows = if state.results_filter_query.is_empty() {
+            &state.results_items
+        } else {
+            &state.results_filtered_items
+        };
+        rows.iter()
+            .map(|file| {
+                file.filename
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
     }
 
     /// File names in the Results pane right now.
@@ -410,4 +447,154 @@ fn a_soulfind_whose_port_a_client_listener_holds_is_not_reported_up() {
         "soulfind cannot bind a port another listener holds, so nobody can \
          log in there"
     );
+}
+
+/// Issue #208 in the window: a peer shares a 128 kbps MP3, a FLAC that
+/// advertises a bit depth and no bitrate (as lossless shares do), and a file
+/// with no audio attributes.
+fn share_three_qualities() -> tempfile::TempDir {
+    let share = tempfile::tempdir().expect("share dir");
+    std::fs::write(share.path().join("tqf_low.mp3"), cbr_mp3(10))
+        .expect("share file");
+    std::fs::write(share.path().join("tqf_album.flac"), flac_header(256))
+        .expect("share file");
+    std::fs::write(share.path().join("tqf_mystery.ogg"), [9u8; 512])
+        .expect("share file");
+    share
+}
+
+/// Search for the three files, then check that the Results filter's terms
+/// narrow and order them as `search`'s flags would, and that a download from
+/// the filtered list fetches only what the filter kept, into `fetched_into`.
+fn filter_then_download(window: &mut Window, fetched_into: &Path) {
+    window.press(KeyCode::Char('s'));
+    window.type_text("tqf");
+    window.press(KeyCode::Enter);
+    window.run_until(
+        Duration::from_secs(15),
+        "all three shared files should reach the Results pane",
+        |tui, _| tui.state().results_items.len() == 3,
+    );
+    window.run_until(
+        SEARCH_WINDOW + Duration::from_secs(5),
+        "the search should finish",
+        finished,
+    );
+
+    // 320 kbps or better, lossless included: only the FLAC, labelled as
+    // lossless where its missing bitrate would be.
+    window.filter_results("br>=320");
+    let screen = window.frame();
+    assert_eq!(window.shown_names(), ["tqf_album.flac"], "{screen}");
+    assert!(
+        screen.contains("tqf_album.flac") && screen.contains("lossless"),
+        "{screen}"
+    );
+    assert!(!screen.contains("tqf_low.mp3"), "{screen}");
+
+    // A floor the MP3 clears keeps it beside the FLAC.
+    window.filter_results("br>=128");
+    window.frame();
+    let mut kept = window.shown_names();
+    kept.sort();
+    assert_eq!(kept, ["tqf_album.flac", "tqf_low.mp3"]);
+
+    // Lossless first, then the highest bitrate, then the unknowns.
+    window.filter_results("sort:bitrate");
+    window.frame();
+    assert_eq!(
+        window.shown_names(),
+        ["tqf_album.flac", "tqf_low.mp3", "tqf_mystery.ogg"]
+    );
+
+    // Terms combine with words and with each other.
+    window.filter_results("tqf ext:mp3,ogg -mystery");
+    window.frame();
+    assert_eq!(window.shown_names(), ["tqf_low.mp3"]);
+
+    // Select everything the filter shows and download it: only the FLAC.
+    window.filter_results("is:lossless");
+    window.frame();
+    assert_eq!(window.shown_names(), ["tqf_album.flac"]);
+    window.press(KeyCode::Char('a'));
+    window.press(KeyCode::Enter);
+    window.run_until(
+        Duration::from_secs(30),
+        "the FLAC should download",
+        |tui, _| {
+            tui.state()
+                .downloads
+                .iter()
+                .any(|d| matches!(d.download.status, DownloadStatus::Completed))
+        },
+    );
+    let fetched: Vec<String> = walk(fetched_into)
+        .into_iter()
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
+        .filter(|name| name.starts_with("tqf_"))
+        .collect();
+    assert_eq!(fetched, ["tqf_album.flac"], "only the kept file is fetched");
+    assert_eq!(window.tui.state().downloads.len(), 1);
+}
+
+#[test]
+fn the_results_filter_narrows_by_bitrate_and_lossless_and_downloads_what_it_kept()
+ {
+    let server = server_or_skip!();
+    let share = share_three_qualities();
+    let _sharer = server.client(
+        "tui_e2e_qf_sharer",
+        vec![share.path().display().to_string()],
+    );
+    settle();
+
+    let state = tempfile::tempdir().expect("state dir");
+    let downloads = tempfile::tempdir().expect("download dir");
+    let seeker = Arc::new(server.client("tui_e2e_qf_seeker", Vec::new()));
+    let mut window = Window::open(seeker, state.path(), downloads.path());
+
+    filter_then_download(&mut window, downloads.path());
+}
+
+/// The same over a daemon: results cross the control socket, and must keep
+/// the attributes the filter reads.
+#[test]
+fn the_results_filter_works_the_same_attached_to_a_daemon() {
+    let server = server_or_skip!();
+    let share = share_three_qualities();
+    let _sharer = server.client(
+        "tui_e2e_qf_daemon_sharer",
+        vec![share.path().display().to_string()],
+    );
+    let nothing = tempfile::tempdir().expect("daemon share dir");
+    let daemon_state = tempfile::tempdir().expect("daemon state dir");
+    let (_daemon, session) = attach_to_daemon(
+        &server,
+        "tui_e2e_qf_daemon",
+        nothing.path(),
+        daemon_state.path(),
+    );
+    settle();
+
+    let state = tempfile::tempdir().expect("state dir");
+    let downloads = tempfile::tempdir().expect("download dir");
+    let mut window =
+        Window::open(Arc::new(session), state.path(), downloads.path());
+
+    // Attached, the daemon's login fetches, into the daemon's folder.
+    filter_then_download(&mut window, daemon_state.path());
+}
+
+/// Every file under `dir`, however deep.
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
 }

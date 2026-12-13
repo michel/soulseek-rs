@@ -1,7 +1,8 @@
 use super::MainTui;
+use crate::commands::transfer;
 use crate::models::{
-    ChatMessage, FileDisplayData, FocusedPane, MessageDirection, SearchEntry,
-    SearchStatus,
+    ChatMessage, FileDisplayData, FocusedPane, MessageDirection, ResultQuery,
+    SearchEntry, SearchStatus,
 };
 use chrono::Local;
 use std::{
@@ -397,8 +398,18 @@ impl MainTui {
                                 username: result.username.clone(),
                                 speed: result.speed,
                                 slots: result.slots,
-                                bitrate: file.attribs.get(&0).copied(),
-                                length_seconds: file.attribs.get(&1).copied(),
+                                bitrate: file
+                                    .attribs
+                                    .get(&transfer::ATTR_BITRATE)
+                                    .copied(),
+                                length_seconds: file
+                                    .attribs
+                                    .get(&transfer::ATTR_DURATION)
+                                    .copied(),
+                                lossless: transfer::is_lossless(
+                                    &file.name,
+                                    &file.attribs,
+                                ),
                             });
                         }
                     }
@@ -434,30 +445,16 @@ impl MainTui {
     }
 }
 
-/// Filter `items` by a case-insensitive substring match on filename or
-/// username. Returns the matching items alongside their indices in the original
-/// list, so callers can translate a filtered display index back to the
-/// unfiltered results. An empty query returns everything (identity mapping).
+/// Filter `items` by the Results filter as typed (see [`ResultQuery`]).
+/// Returns the kept items, in the order the query asks for, alongside their
+/// indices in the original list, so callers can translate a filtered display
+/// index back to the unfiltered results. An empty query returns everything
+/// (identity mapping).
 fn filter_results(
     items: &[FileDisplayData],
     query: &str,
 ) -> (Vec<FileDisplayData>, Vec<usize>) {
-    let query = query.to_lowercase();
-    if query.is_empty() {
-        return (items.to_vec(), (0..items.len()).collect());
-    }
-
-    let mut filtered_items = Vec::new();
-    let mut filtered_indices = Vec::new();
-    for (idx, item) in items.iter().enumerate() {
-        if item.filename.to_lowercase().contains(&query)
-            || item.username.to_lowercase().contains(&query)
-        {
-            filtered_items.push(item.clone());
-            filtered_indices.push(idx);
-        }
-    }
-    (filtered_items, filtered_indices)
+    ResultQuery::parse(query).apply(items)
 }
 
 #[cfg(test)]
