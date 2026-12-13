@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [22.0.0](https://github.com/michel/soulseek-rs/compare/v21.0.0...v22.0.0) - 2026-12-13
+
+### Added
+
+- *(tui)* filter results by bitrate, lossless, type and size, and sort them
+- *(cli)* let lossless results through a bitrate floor and add --lossless
+- *(lib)* reserve client minor versions in blocks of a hundred
+
+### Fixed
+
+- *(tui)* turn mouse reporting off when leaving from the login screen
+- *(server)* treat a full send buffer as backpressure, not a dropped session
+
+### Other
+
+- *(e2e)* dial the daemon's peer listener on the port it reports
+- *(e2e)* print the daemon's output when a daemon protocol test fails
+- Merge pull request #205 from Gabatxo1312/download-in-same-folder
+- Merge pull request #204 from Gabatxo1312/find-file-in-user-collection
+- Press b on folder downloads folder
+- Add 'f' to find file in user collection
+- *(lib)* list the single minor versions claimed before the blocks
+
 ## [21.0.0](https://github.com/michel/soulseek-rs/compare/v20.0.0...v21.0.0) - 2026-11-29
 
 ### Added
