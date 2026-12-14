@@ -95,11 +95,5 @@ impl From<std::num::ParseIntError> for SoulseekRs {
     }
 }
 
-impl From<String> for SoulseekRs {
-    fn from(err: String) -> Self {
-        Self::CompressionError(err)
-    }
-}
-
 /// Result type alias for the Soulseek library
 pub type Result<T> = std::result::Result<T, SoulseekRs>;
