@@ -8,7 +8,7 @@
 //! reachable through the command surface, and all of it is load-bearing: on
 //! the socket, connecting *is* authenticating.
 //!
-//! Like the rest of the e2e suite this needs a soulfind server and skips
+//! Like the rest of the e2e suite this needs a Soulfind server and skips
 //! without one; `SOULSEEK_E2E_REQUIRED=1` turns that skip into a failure.
 
 mod common;
@@ -491,7 +491,7 @@ fn the_daemon_logs_back_in_after_the_server_drops_it() {
     daemon
         .server
         .restart()
-        .expect("soulfind comes back on the same port");
+        .expect("Soulfind comes back on the same port");
     assert!(
         wait_until(Duration::from_secs(45), || daemon
             .status()

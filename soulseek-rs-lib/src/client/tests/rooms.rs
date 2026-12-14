@@ -41,7 +41,7 @@ fn the_room_roster_follows_the_joins_and_leaves_the_server_reports() {
 
 #[test]
 fn a_join_announced_before_the_member_list_does_not_start_a_roster() {
-    // soulfind tells a room about a joiner, the joiner included, before it
+    // Soulfind tells a room about a joiner, the joiner included, before it
     // sends them the member list. A roster started from that echo reads as a
     // room holding nobody else.
     let mut context = ClientContext::new();

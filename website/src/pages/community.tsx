@@ -234,8 +234,8 @@ export const Community = () => {
             </p>
             <p>
               Format and Clippy run clean on every push, and unit tests plus an end-to-end
-              suite against <ExtLink href={LINKS.soulfind}>soulfind</ExtLink> run in CI, so a
-              green checkmark means it built and talked to a server. soulfind is an
+              suite against <ExtLink href={LINKS.soulfind}>Soulfind</ExtLink> run in CI, so a
+              green checkmark means it built and talked to a server. Soulfind is an
               open-source Soulseek server; run it locally to develop against a real protocol
               implementation without touching the public network.
             </p>
@@ -341,13 +341,13 @@ export const Community = () => {
       </Section>
 
       <Section>
-        <SectionHead eyebrow="thanks" title="Tested against soulfind.">
-          soulfind is an open-source Soulseek server. The end-to-end suite logs in to a
+        <SectionHead eyebrow="thanks" title="Tested against Soulfind.">
+          Soulfind is an open-source Soulseek server. The end-to-end suite logs in to a
           local one, on our machines and in CI, so soulseek-rs is built against a real
           server without touching the public network. Thank you to everyone who writes and
           maintains it.
         </SectionHead>
-        <Button href={LINKS.soulfind}>soulfind</Button>
+        <Button href={LINKS.soulfind}>Soulfind</Button>
       </Section>
 
       <Section band>

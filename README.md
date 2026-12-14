@@ -831,7 +831,7 @@ cargo fmt
 
 ### End-to-end tests
 
-Four suites run against [soulfind](https://github.com/soulfind-dev/soulfind),
+Four suites run against [Soulfind](https://github.com/soulfind-dev/soulfind),
 a local Soulseek server: `soulseek-rs-lib/tests/e2e.rs` covers the protocol
 library, `soulseek-rs/tests/cli_e2e.rs` drives the binary the way a script
 would, `soulseek-rs/tests/daemon_protocol_e2e.rs` meets the daemon's control
@@ -840,24 +840,24 @@ window with key presses and reads the screen back. All are
 **server-optional**, running when a server is available and skipping
 otherwise, so `cargo test` stays green everywhere.
 
-Every suite spawns soulfind from `SOULFIND_BIN=/path/to/soulfind` (or a
+Every suite spawns Soulfind from `SOULFIND_BIN=/path/to/soulfind` (or a
 `soulfind/bin/soulfind` checkout in a parent directory) on an ephemeral port
 with a throwaway database. The library and CLI suites take
 `SOULSEEK_TEST_SERVER=host:port` first, to run against a server already up.
 
 ```bash
-# Build soulfind once (see its BUILDING.md), then:
+# Build Soulfind once (see its BUILDING.md), then:
 SOULFIND_BIN=/path/to/soulfind/bin/soulfind \
   cargo test --workspace -- --nocapture
 ```
 
-> On macOS, soulfind's `sqlite3_config` call is rejected by the system SQLite
+> On macOS, Soulfind's `sqlite3_config` call is rejected by the system SQLite
 > and the server dies at startup with `SQLite error 7 (out of memory)`, which
 > the suite reports as a skip. Run the tests with
-> `DYLD_LIBRARY_PATH=/opt/homebrew/opt/sqlite/lib` so soulfind picks up
+> `DYLD_LIBRARY_PATH=/opt/homebrew/opt/sqlite/lib` so Soulfind picks up
 > Homebrew's SQLite instead; no patching needed.
 >
-> soulfind's own event loop does need a patch on macOS. Its kqueue selector
+> Soulfind's own event loop does need a patch on macOS. Its kqueue selector
 > lists a socket once for reading and once for writing, and when the first of
 > the two closes the connection the second finds it gone: the server exits
 > with `RangeError@…/conns.d(85)`, and the test that was talking to it fails
@@ -871,7 +871,7 @@ SOULFIND_BIN=/path/to/soulfind/bin/soulfind \
 
 Set `SOULSEEK_E2E_REQUIRED=1` to turn a missing server into a hard failure
 instead of a skip. CI sets it, so the e2e suite runs against a freshly built
-soulfind instead of skipping. The commit it builds is `SOULFIND_REV` in
+Soulfind instead of skipping. The commit it builds is `SOULFIND_REV` in
 `.github/workflows/ci.yml`; check out the same one for the same behaviour.
 
 ### Continuous integration
@@ -881,7 +881,7 @@ soulfind instead of skipping. The commit it builds is `SOULFIND_REV` in
 - **Format & Clippy**: `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets -- -D warnings`.
 - **Test**: `cargo test --verbose` on Linux, macOS, and Windows.
-- **End-to-end**: builds soulfind from source (LDC + `dub build :server`),
+- **End-to-end**: builds Soulfind from source (LDC + `dub build :server`),
   points `SOULFIND_BIN` at it, and runs all four e2e suites with
   `SOULSEEK_E2E_REQUIRED=1`, so a missing server fails instead of skipping.
 

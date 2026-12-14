@@ -8,7 +8,7 @@ scripts/stress.sh           # run the default profile
 scripts/stress.sh --save    # ...and store it as the new baseline if it wins
 ```
 
-A run takes about 7 seconds. It spawns a local soulfind, surrounds one real
+A run takes about 7 seconds. It spawns a local Soulfind, surrounds one real
 `Client` with a swarm of mock peers, and drives searches, downloads, uploads and
 browses **at the same time** — the mixing is the point, since every ceiling found
 so far only appeared under a mixed load.
@@ -78,6 +78,6 @@ client's own trace, which is how each ceiling below was actually found.
 
 ## Requirements
 
-A soulfind binary (`SOULFIND_BIN`, defaulted in `scripts/stress.sh`), or
+A Soulfind binary (`SOULFIND_BIN`, defaulted in `scripts/stress.sh`), or
 `SOULSEEK_TEST_SERVER=host:port` to point at a running server. The script raises
 the descriptor limit — a swarm holds a lot of sockets open.

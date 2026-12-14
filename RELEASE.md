@@ -97,7 +97,7 @@ previous nightly release stays available; use a manual run to retry.
   that needs fixing.
 - To skip a release for a commit that would otherwise trigger one, use a `chore:` type.
 - **If CI flakes on the release commit the publish is blocked, by design.** The e2e suite
-  talks to a real soulfind server over the network and does occasionally time out. To
+  talks to a real Soulfind server over the network and does occasionally time out. To
   recover: re-run the failed CI job, wait for that run to go green, then re-run the
   **Release** workflow. The gate reads the *newest* CI run for the commit, so it will then
   pass. Never work around it by publishing by hand.

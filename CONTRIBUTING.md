@@ -23,7 +23,7 @@ cargo test
 ```
 
 CI runs those on Linux, macOS and Windows, plus an end-to-end suite against a
-real [soulfind](https://github.com/soulfind-dev/soulfind) server. The e2e suites
+real [Soulfind](https://github.com/soulfind-dev/soulfind) server. The e2e suites
 skip when no server is around, so `cargo test` stays green without one.
 [Development](./README.md#development) has the setup if you want to run them.
 
