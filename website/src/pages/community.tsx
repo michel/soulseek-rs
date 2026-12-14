@@ -277,9 +277,10 @@ export const Community = () => {
         <Cols start>
           <Prose>
             <p>
-              <ExtLink href={LINKS.seakarr}>seakarr</ExtLink> — automated Soulseek music
-              downloader with library quality upgrading: it scans your collection, finds
-              albums below your bitrate bar, and fetches better copies.
+              <ExtLink href={LINKS.orf}>orf</ExtLink> — Soulseek client with a desktop
+              app, a daemon with a browser UI and slskd-compatible API, and
+              MusicBrainz-driven automation that tags and imports wanted releases into the
+              library.
             </p>
             <p>
               <ExtLink href={LINKS.player}>Player</ExtLink> — local-first music player
@@ -287,15 +288,14 @@ export const Community = () => {
               alongside metadata editing, smart playlists and LAN sync.
             </p>
             <p>
+              <ExtLink href={LINKS.seakarr}>seakarr</ExtLink> — automated Soulseek music
+              downloader with library quality upgrading: it scans your collection, finds
+              albums below your bitrate bar, and fetches better copies.
+            </p>
+            <p>
               <ExtLink href={LINKS.staccato}>Staccato</ExtLink> — lightweight terminal
               music player with a foobar2000-inspired layout, streaming straight from
               the network with album covers in the terminal.
-            </p>
-            <p>
-              <ExtLink href={LINKS.orf}>orf</ExtLink> — Soulseek client with a desktop
-              app, a daemon with a browser UI and slskd-compatible API, and
-              MusicBrainz-driven automation that tags and imports wanted releases into the
-              library.
             </p>
             <p>
               Built something on <Code>soulseek-rs-lib</Code>? Open a pull request to get
