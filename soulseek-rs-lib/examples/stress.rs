@@ -14,6 +14,10 @@
 //!   STRESS_LEECHERS   mock peers pulling uploads from us at once
 //!   STRESS_BROWSES    browses fired at once
 //!   STRESS_UPLOAD_SLOTS  concurrent upload slots (default: every leecher)
+//!   STRESS_CHILDREN   mock distributed children dialling the client (default 0:
+//!                     off); a client carries at most `MAX_CHILDREN`, so more
+//!                     than that measures how the surplus is turned away
+//!   STRESS_CHILD_SEARCHES  searches the server feeds down to the children
 //!   STRESS_FILE_KB    size of every transferred file
 //!   STRESS_TIMEOUT    seconds before the run is called off
 //!   STRESS_SAVE=1     store this run as the new baseline
@@ -29,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use soulseek_rs::message::Message;
+use soulseek_rs::message::distributed;
 use soulseek_rs::message::peer::{
     FileEntry, SharedDirectory, SharedFileEntry, build_file_search_response,
     build_shared_file_list,
@@ -70,6 +75,8 @@ struct Config {
     browses: usize,
     upload_slots: usize,
     file_bytes: usize,
+    children: usize,
+    child_searches: usize,
     timeout: Duration,
     save: bool,
 }
@@ -97,6 +104,8 @@ impl Config {
                 env_usize("STRESS_LEECHERS", 256).max(1),
             ),
             file_bytes: env_usize("STRESS_FILE_KB", 4096) * 1024,
+            children: env_usize("STRESS_CHILDREN", 0),
+            child_searches: env_usize("STRESS_CHILD_SEARCHES", 200),
             timeout: Duration::from_secs(env_usize("STRESS_TIMEOUT", 60) as u64),
             save: std::env::var("STRESS_SAVE").is_ok_and(|v| v == "1"),
         }
@@ -121,6 +130,10 @@ struct Metrics {
     bytes_uploaded: AtomicU64,
     browses_issued: AtomicU64,
     browses_answered: AtomicU64,
+    /// Mock children that were told where our branch sits, i.e. were taken.
+    children_taken: AtomicU64,
+    /// Distributed searches the mock children received from us.
+    child_searches_received: AtomicU64,
     peer_connect_failures: AtomicU64,
     /// Mock peers that never got online (server refused the login, no free
     /// port, ...). Counted separately so a harness-side limit shows up as a
@@ -587,6 +600,46 @@ impl SeederState {
     }
 }
 
+/// One mock distributed child: dials the client with a `D` connection, notes
+/// whether it was taken (told a branch root) and counts the searches passed
+/// down to it until `stop`.
+fn run_child(
+    name: String,
+    client_addr: String,
+    metrics: Arc<Metrics>,
+    stop: Arc<AtomicBool>,
+) {
+    let Ok(mut link) = connect_retry(&client_addr, Duration::from_secs(10))
+    else {
+        return;
+    };
+    if link.write_all(&peer_init_bytes(&name, "D", 0)).is_err()
+        || link
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .is_err()
+    {
+        return;
+    }
+    let mut taken = false;
+    while !stop.load(Ordering::Relaxed) {
+        match read_framed(&mut link) {
+            Ok(mut frame) => match distributed::parse(&mut frame) {
+                Some(distributed::Distributed::BranchRoot(_)) if !taken => {
+                    taken = true;
+                    Metrics::bump(&metrics.children_taken);
+                }
+                Some(distributed::Distributed::Search { .. }) => {
+                    Metrics::bump(&metrics.child_searches_received);
+                }
+                _ => {}
+            },
+            Err(ref e) if is_timeout(e) => {}
+            // Dropped: a child that is turned away or loses its place.
+            Err(_) => return,
+        }
+    }
+}
+
 fn is_timeout(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
@@ -894,6 +947,36 @@ fn write_baseline(path: &Path, score: &Score, cfg: &Config, m: &Metrics) {
 
 /// Live thread count for this process, so the harness can show whether load is
 /// being absorbed or simply turned into threads.
+/// Threads the library names (`soulseek-actor`, `soulseek-parent`): the client's
+/// own actors, apart from the mock swarm. Linux only.
+fn actor_threads() -> usize {
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return 0;
+    };
+    tasks
+        .filter_map(Result::ok)
+        .filter_map(|task| {
+            std::fs::read_to_string(task.path().join("comm")).ok()
+        })
+        .filter(|name| name.starts_with("soulseek-"))
+        .count()
+}
+
+/// Peak resident memory of the process in MiB (`VmHWM`). Linux only.
+fn peak_rss_mib() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("VmHWM:"))
+                .and_then(|kb| {
+                    kb.trim().trim_end_matches("kB").trim().parse::<u64>().ok()
+                })
+        })
+        .map_or(0, |kb| kb / 1024)
+}
+
 fn thread_count() -> usize {
     // Linux keeps the count in /proc; `ps -M` is macOS's spelling and returns
     // a single unrelated line there, which read as one thread all along and
@@ -1039,7 +1122,7 @@ fn main() {
         enable_listen: true,
         listen_port: client_port,
         shared_directories: vec![share_dir.display().to_string()],
-        accept_children: false,
+        accept_children: cfg.children > 0,
         version: ClientVersion::default(),
     });
     drop(reserved);
@@ -1053,19 +1136,62 @@ fn main() {
     client.set_upload_slots(cfg.upload_slots);
     std::thread::sleep(Duration::from_secs(1));
 
+    // --- distributed children ---------------------------------------------
+    // A client takes children only once the server feeds it the search stream,
+    // so a searcher sends one search first; then the children dial in and the
+    // searcher keeps sending while the rest of the load runs.
+    let child_stop = Arc::new(AtomicBool::new(false));
+    let mut child_threads = Vec::new();
+    let searcher = if cfg.children > 0 {
+        let mut link =
+            login_raw(&server_addr, &format!("stress_srch_{run_id}"))
+                .expect("searcher login");
+        let send = |link: &mut TcpStream, token: u32| {
+            let _ = link.write_all(
+                &MessageFactory::build_file_search_message(token, "zqxfeed")
+                    .get_buffer(),
+            );
+            let _ = link.flush();
+        };
+        send(&mut link, 7_000_000);
+        std::thread::sleep(Duration::from_secs(2));
+        for i in 0..cfg.children {
+            let (name, addr) =
+                (format!("stress_child_{run_id}_{i}"), client_addr.clone());
+            let (metrics, stop) = (metrics.clone(), child_stop.clone());
+            child_threads.push(std::thread::spawn(move || {
+                run_child(name, addr, metrics, stop);
+            }));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        let n = cfg.child_searches as u32;
+        Some(std::thread::spawn(move || {
+            for k in 0..n {
+                send(&mut link, 7_000_001 + k);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            link
+        }))
+    } else {
+        None
+    };
+
     let client = Arc::new(client);
     let started = Instant::now();
     let run_deadline = started + cfg.timeout;
     let peak_threads = Arc::new(AtomicU64::new(0));
+    let peak_actors = Arc::new(AtomicU64::new(0));
 
     // Sample thread count while the run is in flight.
     {
         let peak = peak_threads.clone();
+        let actors = peak_actors.clone();
         let stop = stop.clone();
         std::thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
                 let n = thread_count() as u64;
                 peak.fetch_max(n, Ordering::Relaxed);
+                actors.fetch_max(actor_threads() as u64, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(200));
             }
         });
@@ -1194,6 +1320,13 @@ fn main() {
         let _ = worker.join();
     }
     let elapsed = started.elapsed();
+    let carried = client.children().len();
+    let _searcher_link = searcher.map(std::thread::JoinHandle::join);
+    std::thread::sleep(Duration::from_secs(2));
+    child_stop.store(true, Ordering::Relaxed);
+    for child in child_threads {
+        let _ = child.join();
+    }
     stop.store(true, Ordering::Relaxed);
 
     // --- report -----------------------------------------------------------
@@ -1231,6 +1364,18 @@ fn main() {
         Metrics::get(&metrics.browses_answered),
         Metrics::get(&metrics.browses_issued)
     );
+    if cfg.children > 0 {
+        let taken = Metrics::get(&metrics.children_taken);
+        println!(
+            "  children taken       {taken}/{} ({carried} still carried at the end)",
+            cfg.children
+        );
+        println!(
+            "  child searches       {} received, {} sent to each of {taken} children",
+            Metrics::get(&metrics.child_searches_received),
+            cfg.child_searches
+        );
+    }
     println!(
         "  peer dial failures   {}",
         Metrics::get(&metrics.peer_connect_failures)
@@ -1247,6 +1392,14 @@ fn main() {
     println!(
         "  peak threads         {} (client + mock swarm, same process)",
         peak_threads.load(Ordering::Relaxed)
+    );
+    println!(
+        "  peak actor threads   {} (the client's own, named soulseek-*)",
+        peak_actors.load(Ordering::Relaxed)
+    );
+    println!(
+        "  peak resident        {} MiB (client + mock swarm)",
+        peak_rss_mib()
     );
 
     // Where the stragglers got stuck is the whole diagnostic: a download parked
