@@ -36,7 +36,7 @@ pub const MAX_CHILDREN: usize = 10;
 /// below the minimum the server set.
 ///
 /// `None` means the server's figures do not decide it — either it has not
-/// reported our speed yet, or it never announced a ratio at all (soulfind
+/// reported our speed yet, or it never announced a ratio at all (Soulfind
 /// does not) — and the caller's own cap stands, which is how slskd runs the
 /// whole time.
 #[must_use]

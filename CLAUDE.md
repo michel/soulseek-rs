@@ -43,7 +43,7 @@ cargo test
 ```
 
 The end-to-end suite needs a Soulseek server. Point `SOULFIND_BIN` at a
-[soulfind](https://github.com/soulfind-dev/soulfind) binary and the `e2e` tests
+[Soulfind](https://github.com/soulfind-dev/soulfind) binary and the `e2e` tests
 run against it; without it they skip, and `SOULSEEK_E2E_REQUIRED=1` turns a
 skip into a failure so CI cannot pass vacuously. See `CONTRIBUTING.md` for the
 rest.

@@ -1,5 +1,5 @@
 //! Scaffolding both CLI end-to-end binaries need: the environment they scrub,
-//! the soulfind they run against, and a port nobody else holds.
+//! the Soulfind they run against, and a port nobody else holds.
 
 #![allow(dead_code)]
 
@@ -51,7 +51,7 @@ pub fn free_port() -> Option<u16> {
         .map(|addr| addr.port())
 }
 
-/// A soulfind spawned for one test, on a port nobody else holds, with a
+/// A Soulfind spawned for one test, on a port nobody else holds, with a
 /// throwaway database that goes with it.
 pub struct Soulfind {
     child: Child,
@@ -60,8 +60,8 @@ pub struct Soulfind {
 }
 
 impl Soulfind {
-    /// soulfind exits if its port is taken between `free_port()` handing it
-    /// out and soulfind binding it, so a start that fails gets a fresh port.
+    /// Soulfind exits if its port is taken between `free_port()` handing it
+    /// out and Soulfind binding it, so a start that fails gets a fresh port.
     pub fn start() -> Option<Self> {
         (0..3).find_map(|_| {
             let port = free_port()?;
@@ -82,7 +82,7 @@ impl Soulfind {
 
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
-            // A child that has exited is never taken as up: soulfind exits
+            // A child that has exited is never taken as up: Soulfind exits
             // when its port is gone, and whoever took it may accept a
             // connection, but only a Soulseek server answers a login.
             if child.try_wait().ok().flatten().is_some() {
@@ -167,7 +167,7 @@ pub struct SilentPeer {
 }
 
 pub fn silent_peer(host: &str, port: u16, user: &str) -> SilentPeer {
-    // Not loopback: soulfind hands a loopback login's address out as the
+    // Not loopback: Soulfind hands a loopback login's address out as the
     // host's LAN address, where a 127.0.0.1 listener is never reached.
     let listener = TcpListener::bind("0.0.0.0:0").expect("silent listener");
     let wait_port = listener.local_addr().expect("listener address").port();
@@ -175,7 +175,7 @@ pub fn silent_peer(host: &str, port: u16, user: &str) -> SilentPeer {
     session
         .set_read_timeout(Some(Duration::from_secs(10)))
         .expect("read timeout");
-    // soulfind drops everything but a login until the login has landed, so a
+    // Soulfind drops everything but a login until the login has landed, so a
     // port announced any sooner is announced to nobody.
     assert!(
         log_in(&mut session, user).expect("login reply"),
@@ -190,7 +190,7 @@ pub fn silent_peer(host: &str, port: u16, user: &str) -> SilentPeer {
     }
 }
 
-/// Whether whatever listens on `port` answers a login the way soulfind does.
+/// Whether whatever listens on `port` answers a login the way Soulfind does.
 fn answers_login(port: u16) -> bool {
     let Ok(mut session) = TcpStream::connect(("127.0.0.1", port)) else {
         return false;
@@ -233,10 +233,10 @@ pub fn no_server(suite: &str) {
         .is_ok_and(|v| v != "0" && !v.is_empty());
     assert!(
         !required,
-        "SOULSEEK_E2E_REQUIRED is set but no soulfind server could be \
+        "SOULSEEK_E2E_REQUIRED is set but no Soulfind server could be \
          started for the {suite} suite (set SOULFIND_BIN)"
     );
-    println!("{suite} skipped: no soulfind server (set SOULFIND_BIN to run)");
+    println!("{suite} skipped: no Soulfind server (set SOULFIND_BIN to run)");
 }
 
 /// A constant-bitrate MP3: `frames` MPEG-1 Layer III frames at 128 kbps and

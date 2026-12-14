@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the concurrency stress benchmark against a local soulfind.
+# Run the concurrency stress benchmark against a local Soulfind.
 #
 #   scripts/stress.sh                 # run with the default load profile
 #   scripts/stress.sh --save          # store the run as the new baseline if it wins
@@ -11,12 +11,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# soulfind is a D binary linked against Homebrew's SQLite.
+# Soulfind is a D binary linked against Homebrew's SQLite.
 export SOULFIND_BIN="${SOULFIND_BIN:-$HOME/src/soulseek_download/soulfind/bin/soulfind}"
 export DYLD_LIBRARY_PATH="${DYLD_LIBRARY_PATH:-/opt/homebrew/opt/sqlite/lib}"
 
 if [ ! -x "$SOULFIND_BIN" ]; then
-  echo "stress: no soulfind at $SOULFIND_BIN — set SOULFIND_BIN" >&2
+  echo "stress: no Soulfind at $SOULFIND_BIN — set SOULFIND_BIN" >&2
   exit 2
 fi
 

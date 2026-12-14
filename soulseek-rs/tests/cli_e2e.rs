@@ -3,7 +3,7 @@
 //! stderr, a verdict in the exit code.
 //!
 //! The tests split in two. The first half needs no server and always runs.
-//! The second half talks to a real Soulseek server (soulfind) and follows the
+//! The second half talks to a real Soulseek server (Soulfind) and follows the
 //! same server-optional rule as the library suite: with `SOULFIND_BIN` (or a
 //! sibling `soulfind/bin/soulfind` checkout) it spawns one, otherwise it skips
 //! with a notice. `SOULSEEK_E2E_REQUIRED=1` turns a missing server into a
@@ -517,23 +517,23 @@ fn wish_add_without_a_config_file_to_write_to_is_a_usage_error() {
 }
 
 // ---------------------------------------------------------------------------
-// Server required (soulfind)
+// Server required (Soulfind)
 // ---------------------------------------------------------------------------
 
 /// Only one test at a time may drive a server.
 ///
-/// Each of these tests runs a soulfind, one or more real clients, and the
+/// Each of these tests runs a Soulfind, one or more real clients, and the
 /// binary itself. Letting the harness start a dozen of those at once starves
 /// the servers, and a login that goes unanswered fails a test for a reason
 /// that has nothing to do with the code under test. Serializing here keeps the
 /// suite deterministic whatever `--test-threads` the runner picks.
 static SERVER_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A soulfind we spawned for one test, held for that test's lifetime.
+/// A Soulfind we spawned for one test, held for that test's lifetime.
 struct TestServer {
     host: String,
     port: u16,
-    /// The soulfind spawned for this run; `None` against a server named by
+    /// The Soulfind spawned for this run; `None` against a server named by
     /// `SOULSEEK_TEST_SERVER`.
     _server: Option<Soulfind>,
     _gate: std::sync::MutexGuard<'static, ()>,
@@ -1079,7 +1079,7 @@ impl FilterFixture {
 /// Search for the fixture as a fresh user and return the matching file names,
 /// sorted so the assertion does not depend on result order.
 ///
-/// A new username per call matters: soulfind answers a repeat of the same
+/// A new username per call matters: Soulfind answers a repeat of the same
 /// search from the same user with nothing.
 fn filtered_names(
     server: &TestServer,
@@ -2114,7 +2114,7 @@ fn a_private_message_reaches_its_recipient() {
 fn message_read_streams_incoming_private_messages() {
     let server = server_or_skip!();
     let sender = server.client("cli_e2e_pm_sender", Vec::new());
-    // soulfind drops a message to a name it has never seen but keeps one for
+    // Soulfind drops a message to a name it has never seen but keeps one for
     // a known user until they log in, so however long the reader takes to
     // get online, the line below reaches it. Registered before the reader's
     // own session exists: a later login as them would take its place.

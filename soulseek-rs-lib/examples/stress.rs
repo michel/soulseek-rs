@@ -1,6 +1,6 @@
 //! Concurrency stress harness for the soulseek-rs client.
 //!
-//! Spins up a local soulfind, surrounds one real `Client` with a swarm of
+//! Spins up a local Soulfind, surrounds one real `Client` with a swarm of
 //! mock peers, and drives searches, downloads, uploads and browses at the same
 //! time. Prints a metrics table and a single 0-100 score, and compares that
 //! score against a stored baseline so regressions are visible.
@@ -146,7 +146,7 @@ fn ratio(done: u64, total: u64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// soulfind
+// Soulfind
 // ---------------------------------------------------------------------------
 
 struct TestServer {
@@ -316,7 +316,7 @@ struct Seeder {
 
 impl Seeder {
     fn run(self) {
-        // soulfind logs every login through SQLite, and a thousand of them
+        // Soulfind logs every login through SQLite, and a thousand of them
         // arriving in the same millisecond starves it badly enough that the
         // client under test cannot log in either. Real swarms do not arrive in
         // lockstep; spreading the herd keeps the server out of the measurement.
@@ -325,7 +325,7 @@ impl Seeder {
             Metrics::bump(&self.metrics.mocks_offline);
             return;
         };
-        // All interfaces: soulfind reports the host's LAN address for a
+        // All interfaces: Soulfind reports the host's LAN address for a
         // loopback login, and the client dials that.
         let bound = TcpListener::bind(("0.0.0.0", 0)).and_then(|listener| {
             let port = listener.local_addr()?.port();
@@ -653,7 +653,7 @@ impl Leecher {
             Metrics::bump(&self.metrics.mocks_offline);
             return;
         };
-        // All interfaces: soulfind reports the host's LAN address for a
+        // All interfaces: Soulfind reports the host's LAN address for a
         // loopback login, and the client dials that.
         let bound = TcpListener::bind(("0.0.0.0", 0)).and_then(|listener| {
             let port = listener.local_addr()?.port();
@@ -921,7 +921,7 @@ fn main() {
     let cfg = Config::from_env();
     let Some(server) = TestServer::spawn() else {
         eprintln!(
-            "stress: no soulfind server. Set SOULFIND_BIN (or SOULSEEK_TEST_SERVER)."
+            "stress: no Soulfind server. Set SOULFIND_BIN (or SOULSEEK_TEST_SERVER)."
         );
         std::process::exit(2);
     };

@@ -1,13 +1,13 @@
-//! End-to-end integration tests against a real Soulseek server (soulfind).
+//! End-to-end integration tests against a real Soulseek server (Soulfind).
 //!
 //! These tests are SERVER-OPTIONAL so `cargo test` stays green everywhere:
 //!   * If `SOULSEEK_TEST_SERVER=host:port` is set, they connect to it.
-//!   * Else if a soulfind binary is found (via `SOULFIND_BIN`, or a sibling
+//!   * Else if a Soulfind binary is found (via `SOULFIND_BIN`, or a sibling
 //!     `../soulfind/bin/soulfind` checkout), they spawn it on an ephemeral port
 //!     with a throwaway database.
 //!   * Else they SKIP with a printed notice (the test still passes).
 //!
-//! To run them against a locally built soulfind:
+//! To run them against a locally built Soulfind:
 //! ```sh
 //! SOULFIND_BIN=/path/to/soulfind \
 //!   cargo test -p soulseek-rs-lib --test e2e -- --nocapture
@@ -32,7 +32,7 @@ use soulseek_rs::{
 
 /// Only one test at a time may drive a server.
 ///
-/// Each of these tests runs its own soulfind plus real clients and, for the
+/// Each of these tests runs its own Soulfind plus real clients and, for the
 /// queue tests, peer sockets held open on purpose. Letting the harness start a
 /// handful of those at once starves them, and a login that goes unanswered
 /// fails a test for a reason that has nothing to do with the code under test:
@@ -41,7 +41,7 @@ use soulseek_rs::{
 /// reason.
 static SERVER_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A Soulseek server to test against: either a child soulfind process we
+/// A Soulseek server to test against: either a child Soulfind process we
 /// spawned, or an external server referenced by `SOULSEEK_TEST_SERVER`.
 struct TestServer {
     host: String,
@@ -75,10 +75,10 @@ impl TestServer {
         Self::spawn(gate)
     }
 
-    /// Spawn a local soulfind on an ephemeral port with a throwaway database.
+    /// Spawn a local Soulfind on an ephemeral port with a throwaway database.
     ///
-    /// soulfind exits if its port is taken between `free_port()` handing it
-    /// out and soulfind binding it, so a child that dies is retried on a
+    /// Soulfind exits if its port is taken between `free_port()` handing it
+    /// out and Soulfind binding it, so a child that dies is retried on a
     /// fresh port rather than read as a missing server.
     fn spawn(gate: std::sync::MutexGuard<'static, ()>) -> Option<Self> {
         let bin = soulfind_binary()?;
@@ -98,7 +98,7 @@ impl TestServer {
                 .spawn()
                 .ok()?;
 
-            // A child that has exited is never taken as up: soulfind exits
+            // A child that has exited is never taken as up: Soulfind exits
             // when its port is gone, and whoever took it may accept a
             // connection, but only a Soulseek server answers a login.
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -186,7 +186,7 @@ fn free_port() -> Option<u16> {
     listener.local_addr().ok().map(|addr| addr.port())
 }
 
-/// Whether whatever listens on `port` answers a login the way soulfind does.
+/// Whether whatever listens on `port` answers a login the way Soulfind does.
 fn answers_login(port: u16) -> bool {
     login_raw(&format!("127.0.0.1:{port}"), "e2e_probe", "pw").is_ok()
 }
@@ -224,11 +224,11 @@ macro_rules! server_or_skip {
                     .is_ok_and(|v| v != "0" && !v.is_empty());
                 assert!(
                     !required,
-                    "SOULSEEK_E2E_REQUIRED is set but no soulfind server could \
+                    "SOULSEEK_E2E_REQUIRED is set but no Soulfind server could \
                      be started (set SOULFIND_BIN or SOULSEEK_TEST_SERVER)"
                 );
                 println!(
-                    "e2e skipped: no soulfind server (set SOULFIND_BIN or \
+                    "e2e skipped: no Soulfind server (set SOULFIND_BIN or \
                      SOULSEEK_TEST_SERVER to run)"
                 );
                 return;
@@ -242,9 +242,9 @@ fn connect_and_login_succeed() {
     let server = server_or_skip!();
     let mut client =
         Client::with_settings(server.settings("e2e_user", "e2e_pw"));
-    client.connect().expect("connect to soulfind");
-    let logged_in = client.login().expect("login to soulfind");
-    assert!(logged_in, "login should succeed (soulfind auto-registers)");
+    client.connect().expect("connect to Soulfind");
+    let logged_in = client.login().expect("login to Soulfind");
+    assert!(logged_in, "login should succeed (Soulfind auto-registers)");
 }
 
 #[test]
@@ -440,7 +440,7 @@ fn login_succeeds_with_listener_enabled() {
 fn wrong_password_is_rejected() {
     let server = server_or_skip!();
 
-    // soulfind auto-registers a username on first login and binds it to that
+    // Soulfind auto-registers a username on first login and binds it to that
     // password, so a second login with a different password must be rejected.
     let user = "e2e_pw_user";
     let mut first =
@@ -1462,7 +1462,7 @@ fn an_interrupted_download_resumes_from_its_partial_file() {
 #[test]
 fn soulfind_brokers_connect_to_peer_between_users() {
     // The firewalled download mode relies on the server forwarding a
-    // ConnectToPeer request to the target user. Confirm soulfind does this: a
+    // ConnectToPeer request to the target user. Confirm Soulfind does this: a
     // requester (with a wait port so the server knows its address) asks the
     // server to broker a connection to an online target, and the target must
     // receive a forwarded ConnectToPeer (server code 18) naming the requester.
@@ -1508,7 +1508,7 @@ fn soulfind_brokers_connect_to_peer_between_users() {
 // ---------------------------------------------------------------------------
 // Direct-connection download: the client initiates the peer connection.
 //
-// Here the mock is a server-registered peer. It logs in to soulfind and
+// Here the mock is a server-registered peer. It logs in to Soulfind and
 // advertises a listen port (SetWaitPort), so when our client asks the server
 // for the peer's address (GetPeerAddress) and dials it directly, the mock
 // accepts that inbound P connection and then serves the file. This exercises
@@ -1552,7 +1552,7 @@ fn run_mock_direct_peer(cfg: &MockDirectUpload) -> std::io::Result<()> {
     }
 
     // 2. Bind the peer listener, then advertise its port so the server can hand
-    //    our address to the downloader. Bind all interfaces: soulfind reports
+    //    our address to the downloader. Bind all interfaces: Soulfind reports
     //    the host's LAN address (not 127.0.0.1), and the downloader dials that.
     let listener = std::net::TcpListener::bind(("0.0.0.0", cfg.listen_port))?;
     srv.write_all(
@@ -1853,7 +1853,7 @@ fn a_file_downloads_from_a_firewalled_peer_via_server_broker() {
 // ---------------------------------------------------------------------------
 
 /// A sharer serving `share_dir` and a searcher, both logged in and listening,
-/// after a beat for soulfind to register both SetWaitPorts.
+/// after a beat for Soulfind to register both SetWaitPorts.
 fn sharer_and_searcher(
     server: &TestServer,
     share_dir: &std::path::Path,
@@ -2664,8 +2664,8 @@ fn place_of(sharer: &Client, username: &str, filename: &str) -> Option<u32> {
 }
 
 /// Set `column` ("privileges", or "admin" for the user whose private
-/// messages to "server" are commands) on `username` in soulfind's own
-/// database, good for a day: soulfind stores both as the unix timestamp
+/// messages to "server" are commands) on `username` in Soulfind's own
+/// database, good for a day: Soulfind stores both as the unix timestamp
 /// they expire at.
 ///
 /// `false` means it could not be done — an external server, or no `sqlite3`
@@ -2687,7 +2687,7 @@ fn grant(server: &TestServer, username: &str, column: &str) -> bool {
 }
 
 /// A share directory of its own, so the virtual paths a peer has to name are
-/// predictable: soulfind-facing paths are `<folder name>\<file>`.
+/// predictable: Soulfind-facing paths are `<folder name>\<file>`.
 fn queue_share(label: &str, files: &[&str]) -> (PathBuf, String) {
     // Keyed on the thread as well as the process, matching
     // `unique_download_dir`: two tests are two threads, and a shared folder
@@ -2791,7 +2791,7 @@ fn a_privileged_peer_overtakes_one_already_waiting_for_a_slot() {
     );
     if !grant(&server, "e2e_q_donor", "privileges") {
         eprintln!(
-            "privilege e2e skipped: cannot write soulfind's database (needs a \
+            "privilege e2e skipped: cannot write Soulfind's database (needs a \
              locally spawned server and sqlite3)"
         );
         return;
@@ -2809,7 +2809,7 @@ fn a_privileged_peer_overtakes_one_already_waiting_for_a_slot() {
     sharer.set_upload_slots(1);
     let listen_addr = format!("127.0.0.1:{sharer_port}");
 
-    // Not every soulfind build answers login with a populated code-69 list, so
+    // Not every Soulfind build answers login with a populated code-69 list, so
     // a server that names nobody is a skip rather than a failure — the
     // re-ranking itself is covered by `client::upload_queue::context_tests`.
     if !wait_for(|| sharer.is_privileged("e2e_q_donor")) {
@@ -4300,7 +4300,7 @@ fn peer_init_of(stream: &mut TcpStream) -> std::io::Result<(String, String)> {
 // server assembles from PossibleParents. A leaf dials the candidates with a D
 // connection, adopts the first that passes it a search after stating its
 // branch, and answers those searches exactly like ones from the server.
-// soulfind never hands out parents, so the parent here is a mock: a logged-in
+// Soulfind never hands out parents, so the parent here is a mock: a logged-in
 // user the leaf is pointed at directly.
 #[test]
 fn a_leaf_adopts_a_parent_and_answers_the_searches_it_passes_down() {
@@ -4312,7 +4312,7 @@ fn a_leaf_adopts_a_parent_and_answers_the_searches_it_passes_down() {
         .unwrap();
 
     // The parent and the searcher are two logged-in users with a listener
-    // each. Bind all interfaces: soulfind reports the LAN address.
+    // each. Bind all interfaces: Soulfind reports the LAN address.
     let server_addr = format!("{}:{}", server.host, server.port);
     let raw_user = |name: &str| {
         let port = free_port().expect("a port for the raw user");
@@ -4415,7 +4415,7 @@ fn a_leaf_adopts_a_parent_and_answers_the_searches_it_passes_down() {
 // Room tickers, the global room feed, interests and the targeted searches.
 //
 // Every one of these is a message the client can now speak; the point of
-// driving them through soulfind is that the wire shapes are right in both
+// driving them through Soulfind is that the wire shapes are right in both
 // directions, not just that they parse.
 // ---------------------------------------------------------------------------
 
@@ -4438,7 +4438,7 @@ fn await_room_event<T>(
 }
 
 /// Wait until the server has handled everything `client` has sent, including
-/// requests it never answers: soulfind takes a connection's messages in order,
+/// requests it never answers: Soulfind takes a connection's messages in order,
 /// so the answer to a question about `other` asked now comes after them.
 fn fence(client: &Client, other: &str) {
     client.request_user_info(other).expect("ask about a user");
@@ -4927,7 +4927,7 @@ fn a_changed_password_is_what_the_next_login_needs() {
     client
         .change_password("second-pw")
         .expect("change password");
-    // soulfind stores the new password once it has hashed it, and forgets the
+    // Soulfind stores the new password once it has hashed it, and forgets the
     // change if our session closes first. The session stays until a login
     // with the new password shows it landed; a refused one leaves it alone.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -4946,10 +4946,10 @@ fn a_changed_password_is_what_the_next_login_needs() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    // soulfind echoes the change to the original session before the new
+    // Soulfind echoes the change to the original session before the new
     // password works anywhere, and the client logs in with it from then on.
     // The login that worked displaced that session, its Relogged coming after
-    // the echo, unless a refused one went first: soulfind drops a username
+    // the echo, unless a refused one went first: Soulfind drops a username
     // from its registry when any login under it ends, so the original is
     // still up and answering in order.
     if refused {
@@ -5087,7 +5087,7 @@ fn going_away_is_visible_to_another_user() {
 
 /// A minimal server that answers a login and then sends `after_login`.
 ///
-/// soulfind keeps its search filters in its database, which the suite has no
+/// Soulfind keeps its search filters in its database, which the suite has no
 /// way to seed, so the excluded-phrase path is driven from a stub that speaks
 /// just enough of the protocol to deliver code 160 on the wire.
 fn stub_server_sending(
@@ -5140,7 +5140,7 @@ fn phrases_the_server_excludes_are_kept_for_our_replies() {
     // search reply, not to the searches it sends, and so do we — this pins
     // that the announced list arrives and is kept for that use.
     // It binds listeners, so it waits for the server tests: a port handed
-    // to a soulfind that is still starting is otherwise up for grabs.
+    // to a Soulfind that is still starting is otherwise up for grabs.
     let _gate = SERVER_GATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6123,7 +6123,7 @@ fn privileges_can_be_handed_to_another_user() {
     let server = server_or_skip!();
 
     // Only a privileged account can give privileges away, and privileges
-    // themselves are granted in soulfind's own database.
+    // themselves are granted in Soulfind's own database.
     let giver = "e2e_gift_giver";
     let mut giving = Client::with_settings(server.settings(giver, "pw"));
     giving.connect().expect("giver connect");

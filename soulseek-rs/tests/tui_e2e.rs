@@ -1,5 +1,5 @@
 //! End-to-end tests of the window itself against a real Soulseek server:
-//! key presses in, a screen out, with soulfind and a real sharing peer on the
+//! key presses in, a screen out, with Soulfind and a real sharing peer on the
 //! other end of the wire.
 //!
 //! The CLI suite proves the command surface; the unit tests under `ui` prove
@@ -9,7 +9,7 @@
 //! through the same handlers the terminal feeds, rendered onto a test
 //! backend, and the session is a real client logged in to a real server.
 //!
-//! Like the rest of the e2e suite this needs a soulfind server and skips
+//! Like the rest of the e2e suite this needs a Soulfind server and skips
 //! without one; `SOULSEEK_E2E_REQUIRED=1` turns that skip into a failure.
 
 mod common;
@@ -433,18 +433,18 @@ fn c_clears_a_finished_upload_the_daemon_served_for_good() {
 }
 
 /// The tests here run in parallel, each with clients whose listeners land on
-/// whatever port is free, so one of them can take the port a soulfind was
-/// handed before that soulfind binds it.
+/// whatever port is free, so one of them can take the port a Soulfind was
+/// handed before that Soulfind binds it.
 #[test]
 fn a_soulfind_whose_port_a_client_listener_holds_is_not_reported_up() {
     let mut server = server_or_skip!();
     server.stop();
     let _squatter = std::net::TcpListener::bind(("0.0.0.0", server.port()))
-        .expect("the port soulfind let go of");
+        .expect("the port Soulfind let go of");
 
     assert!(
         server.restart().is_none(),
-        "soulfind cannot bind a port another listener holds, so nobody can \
+        "Soulfind cannot bind a port another listener holds, so nobody can \
          log in there"
     );
 }

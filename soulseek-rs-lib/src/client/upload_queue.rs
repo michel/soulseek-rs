@@ -661,7 +661,7 @@ mod tests {
 /// [`super::ClientContext`].
 ///
 /// These sit here rather than in the e2e suite because a Soulseek server only
-/// ever names privileged users it knows about, and the soulfind used for e2e
+/// ever names privileged users it knows about, and the Soulfind used for e2e
 /// declares nobody — so the one behaviour the rules are about would otherwise
 /// go untested.
 #[cfg(test)]

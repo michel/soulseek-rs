@@ -2,12 +2,12 @@
 
 What this client speaks, and where each message is proven to work. "e2e" means
 a test in `soulseek-rs-lib/tests/e2e.rs` drives it against a real server
-(soulfind) or a real peer; "unit" means the encoder or parser is tested on its
+(Soulfind) or a real peer; "unit" means the encoder or parser is tested on its
 own, which is all some messages can have — a server we do not run may never
 send them.
 
 Message names and codes follow the Soulseek protocol as implemented by
-[soulfind](https://github.com/soulfind-dev/soulfind) and
+[Soulfind](https://github.com/soulfind-dev/soulfind) and
 [Nicotine+](https://github.com/nicotine-plus/nicotine-plus).
 
 ## Server messages
@@ -45,7 +45,7 @@ Message names and codes follow the Soulseek protocol as implemented by
 | 71 | HaveNoParent | yes | e2e — a leaf adopting a parent |
 | 83 / 84 | ParentMinSpeed / ParentSpeedRatio | yes | unit — they set the child limit |
 | 92 | CheckPrivileges | yes | e2e — how much privilege time we have |
-| 93 | EmbeddedMessage | yes | unit — soulfind never sends one |
+| 93 | EmbeddedMessage | yes | unit — Soulfind never sends one |
 | 100 | AcceptChildren | yes | e2e — serving children |
 | 102 | PossibleParents | yes | e2e — a leaf adopting a parent |
 | 103 | WishlistSearch | yes | e2e — a wish is answered like any search |
@@ -79,7 +79,7 @@ Message names and codes follow the Soulseek protocol as implemented by
 | 1003 | CantCreateRoom | yes | e2e — a private room owned by someone else |
 
 Not implemented, and deliberately so: the messages the protocol lists as
-obsolete or deprecated, which no current client sends and soulfind answers only
+obsolete or deprecated, which no current client sends and Soulfind answers only
 to be polite — SendConnectToken (33), UploadSlotsFull (40), SimilarRecommendations
 (50), MyRecommendations (55), PlaceInLineRequest (59), GlobalUserList (67),
 ParentIP (73), UserPrivileged (122), NotifyPrivileges (124), AckNotifyPrivileges
