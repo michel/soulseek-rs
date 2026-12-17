@@ -234,3 +234,34 @@ fn page_keys_work_in_the_transfers_and_searches_lists_too() {
     assert_eq!(tui.state.searches_table_state.selected(), Some(0));
     assert_eq!(tui.state.searches.len(), 1, "g and G only move");
 }
+
+#[test]
+fn a_wheel_notch_moves_three_rows_and_stops_at_either_end() {
+    let mut tui = results_tui(8);
+    mouse(&mut tui, ScrollDown, 1, 1);
+    assert_eq!(selected(&tui), Some(3));
+    mouse(&mut tui, ScrollDown, 1, 1);
+    mouse(&mut tui, ScrollDown, 1, 1);
+    assert_eq!(selected(&tui), Some(7), "clamps instead of wrapping");
+    mouse(&mut tui, ScrollUp, 1, 1);
+    assert_eq!(selected(&tui), Some(4));
+    mouse(&mut tui, ScrollUp, 1, 1);
+    mouse(&mut tui, ScrollUp, 1, 1);
+    assert_eq!(selected(&tui), Some(0));
+}
+
+#[test]
+fn the_wheel_brings_the_rows_below_a_pane_into_view() {
+    let mut tui = results_tui(60);
+    let screen = screen_of(&mut tui);
+    assert!(screen.contains("00.mp3"), "{screen}");
+    assert!(!screen.contains("45.mp3"), "{screen}");
+    let results = tui.state.results_pane_area.expect("laid out");
+
+    for _ in 0..15 {
+        mouse(&mut tui, ScrollDown, results.x + 1, results.y + 1);
+    }
+    let screen = screen_of(&mut tui);
+    assert!(screen.contains("45.mp3"), "{screen}");
+    assert!(!screen.contains("00.mp3"), "scrolled off: {screen}");
+}

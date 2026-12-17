@@ -19,6 +19,7 @@ use crate::daemon::proto::ChatMessageDto;
 
 use crate::models::{FocusedPane, MessageDirection, RoomsView, SearchStatus};
 
+use ratatui::crossterm::event::MouseEventKind::{ScrollDown, ScrollUp};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// A stand-in for a daemon: it already holds a conversation, a transfer

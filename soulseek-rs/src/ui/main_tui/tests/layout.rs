@@ -397,3 +397,87 @@ fn the_info_pane_describes_the_highlighted_result() {
     let screen = screen_of(&mut tui);
     assert!(!screen.contains("@@x/Music/Album"), "{screen}");
 }
+
+#[test]
+fn the_wheel_scrolls_the_pane_under_the_pointer_and_leaves_the_focus_alone() {
+    let mut tui = furnished_tui();
+    for i in 1..5 {
+        tui.state.downloads.push(crate::models::DownloadEntry {
+            download: queued("bob", &format!("@@x\\Music\\{i:02}.mp3")),
+            receiver: None,
+        });
+    }
+    tui.state.uploads.push(uploading("carol", "@@y\\up.mp3"));
+    let _ = screen_of(&mut tui);
+    let downloads = tui.state.downloads_pane_area.expect("laid out");
+    let info = tui.state.info_pane_area.expect("laid out");
+
+    mouse(&mut tui, ScrollDown, downloads.x + 1, downloads.y + 1);
+    assert_eq!(tui.state.downloads_table_state.selected(), Some(3));
+    mouse(&mut tui, ScrollDown, downloads.x + 1, downloads.y + 1);
+    assert_eq!(
+        tui.state.downloads_table_state.selected(),
+        Some(5),
+        "past the downloads to the upload listed after them"
+    );
+    assert_eq!(tui.state.focused_pane, FocusedPane::Results);
+    assert_eq!(selected(&tui), Some(0), "the focused list stays put");
+
+    mouse(&mut tui, ScrollUp, info.x + 1, info.y + 1);
+    mouse(&mut tui, ScrollDown, 0, 0);
+    assert_eq!(
+        tui.state.downloads_table_state.selected(),
+        Some(5),
+        "Info has nothing to scroll"
+    );
+    assert_eq!(selected(&tui), Some(0), "nor has the status bar");
+}
+
+#[test]
+fn a_zoomed_pane_takes_the_wheel_where_the_others_were() {
+    let mut tui = furnished_tui();
+    let _ = screen_of(&mut tui);
+    let searches = tui.state.searches_pane_area.expect("laid out");
+    press(&mut tui, KeyCode::Char('z'));
+    let _ = screen_of(&mut tui);
+
+    mouse(&mut tui, ScrollDown, searches.x + 1, searches.y + 1);
+    assert_eq!(
+        selected(&tui),
+        Some(2),
+        "the zoomed Results fill the window"
+    );
+}
+
+#[test]
+fn an_open_popup_takes_the_wheel_wherever_the_pointer_is() {
+    let mut tui = furnished_tui();
+    press(&mut tui, KeyCode::Char('?'));
+    let screen = screen_sized(&mut tui, 80, 24);
+    assert!(screen.contains("next / previous pane"), "{screen}");
+    let results = tui.state.results_pane_area.expect("laid out under it");
+
+    mouse(&mut tui, ScrollDown, results.x + 1, results.y + 1);
+    let screen = screen_sized(&mut tui, 80, 24);
+    assert!(
+        !screen.contains("next / previous pane"),
+        "scrolled: {screen}"
+    );
+    assert_eq!(selected(&tui), Some(0), "not the results under it");
+
+    mouse(&mut tui, ScrollUp, 0, 0);
+    let screen = screen_sized(&mut tui, 80, 24);
+    assert!(screen.contains("next / previous pane"), "{screen}");
+}
+
+#[test]
+fn the_settings_popup_keeps_the_wheel_off_the_panes_under_it() {
+    let mut tui = furnished_tui();
+    let _ = screen_of(&mut tui);
+    let results = tui.state.results_pane_area.expect("laid out");
+    press(&mut tui, KeyCode::Char('o'));
+    assert!(tui.state.settings.is_some());
+
+    mouse(&mut tui, ScrollDown, results.x + 1, results.y + 1);
+    assert_eq!(selected(&tui), Some(0));
+}

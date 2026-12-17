@@ -26,6 +26,7 @@ const HELP_LEFT: &[(&str, &[(&str, &str)])] = &[
             ("W", "every pane back, zoom off, sizes reset"),
             ("click", "focus a pane"),
             ("drag", "resize panes by their borders"),
+            ("wheel", "scroll the pane under it, or the open popup"),
         ],
     ),
     (
