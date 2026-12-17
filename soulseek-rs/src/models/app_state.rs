@@ -445,6 +445,9 @@ impl AppState {
     /// Where `pane` was last drawn; `None` while it is hidden.
     #[must_use]
     pub const fn pane_area(&self, pane: FocusedPane) -> Option<Rect> {
+        if !self.layout.is_visible(pane) {
+            return None;
+        }
         match pane {
             FocusedPane::Searches => self.searches_pane_area,
             FocusedPane::Results => self.results_pane_area,

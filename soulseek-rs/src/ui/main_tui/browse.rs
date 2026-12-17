@@ -1,5 +1,5 @@
 use super::MainTui;
-use super::input::{FilterEdit, edit_filter, jumped, list_jump};
+use super::input::{FilterEdit, ListJump, edit_filter, jumped, list_jump};
 use crate::models::BrowseStatus;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{thread, time::Duration};
@@ -97,11 +97,7 @@ impl MainTui {
         };
 
         if let Some(jump) = jump {
-            if let Some(browse) = self.state.browse.active_tab_mut() {
-                browse.selected_row = jumped(sel, len, jump);
-            }
-            self.sync_browse_selection();
-            return;
+            return self.jump_browse(jump);
         }
 
         // Downloads need `&self.client` free of the browse borrow.
@@ -194,6 +190,18 @@ impl MainTui {
         }
 
         self.sync_browse_selection();
+    }
+
+    pub(super) fn jump_browse(&mut self, jump: ListJump) {
+        let Some(browse) = self.state.browse.active_tab_mut() else {
+            return;
+        };
+        let len = browse.rows().len();
+        if len > 0 {
+            browse.selected_row =
+                jumped(browse.selected_row.min(len - 1), len, jump);
+            self.sync_browse_selection();
+        }
     }
 
     /// The keys that edit the filter while it is being typed. Says whether

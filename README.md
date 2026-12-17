@@ -192,9 +192,9 @@ zooms the focused pane to the whole window, `w` hides it so the others widen
 (its number brings it back), and `W` puts the whole layout back. Every list
 takes `↑`/`↓`, `Home`/`End`, `PgUp`/`PgDn` and the vim keys, and `h`/`l` or
 `←`/`→` scroll a long file name, folder or query sideways, `0` and `$` to
-either end. `PgUp`/`PgDn` scroll a chat log back through its history, and `?`
-shows every key for where you are. `s` starts a search, and `S` runs the
-highlighted one again.
+either end. `PgUp`/`PgDn` scroll a chat log back through its history, the mouse
+wheel scrolls the list or log under the pointer, and `?` shows every key for
+where you are. `s` starts a search, and `S` runs the highlighted one again.
 
 `/` in Results filters the list as you type; `Enter` keeps the filter and
 `Esc` clears it. Plain words have to appear in the file name or the user.

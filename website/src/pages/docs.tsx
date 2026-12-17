@@ -39,6 +39,7 @@ const PANE_KEYS: readonly (readonly [string, string])[] = [
   ['↑ ↓ · j k', 'move a row in any list'],
   ['Home End · g G', 'first / last row'],
   ['PgUp PgDn · ^u ^d', 'a page, or half a page; in a chat, back through the log'],
+  ['mouse wheel', 'scroll the list or log under the pointer'],
   ['h l · ← →', 'scroll a long name, folder or query sideways, 0 and $ to either end'],
 ]
 

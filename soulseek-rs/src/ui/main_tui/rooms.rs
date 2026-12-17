@@ -1,5 +1,7 @@
 use super::MainTui;
-use super::input::{FilterEdit, edit_filter, jumped, list_jump, scroll_log};
+use super::input::{
+    FilterEdit, ListJump, edit_filter, jumped, list_jump, scroll_log,
+};
 use crate::models::{ChatFilter, RoomsView};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -42,6 +44,22 @@ impl MainTui {
         match self.state.rooms.view {
             RoomsView::List => self.handle_rooms_list_input(key),
             RoomsView::Chat => self.handle_rooms_chat_input(key),
+        }
+    }
+
+    pub(super) fn scroll_rooms(&mut self, rows: isize) {
+        let rooms = &mut self.state.rooms;
+        match rooms.view {
+            RoomsView::List => {
+                let len = rooms.filtered_rooms().len();
+                rooms.list_selected =
+                    jumped(rooms.list_selected, len, ListJump::Rows(rows));
+            }
+            RoomsView::Chat => {
+                if let Some(view) = rooms.active_view_mut() {
+                    view.scroll(rows);
+                }
+            }
         }
     }
 

@@ -162,3 +162,68 @@ fn page_up_scrolls_a_conversation_and_switching_chats_resets_it() {
     let screen = screen_of(&mut tui);
     assert!(screen.contains("msg 079"), "{screen}");
 }
+
+#[test]
+fn the_wheel_scrolls_a_room_log_back_and_down_to_the_newest_again() {
+    let mut tui = with_session(TalkativeSession::default());
+    in_a_room(&mut tui, 120);
+
+    mouse(&mut tui, ScrollUp, 0, 0);
+    let screen = screen_of(&mut tui);
+    assert!(!screen.contains("line 117"), "scrolled back: {screen}");
+    assert!(screen.contains("line 116"), "three rows a notch: {screen}");
+    assert_eq!(tui.state.rooms.user_selected, 0, "the members stay put");
+
+    mouse(&mut tui, ScrollDown, 0, 0);
+    let screen = screen_of(&mut tui);
+    assert!(screen.contains("line 119"), "{screen}");
+}
+
+#[test]
+fn the_wheel_moves_through_the_room_list_and_stops_at_its_ends() {
+    let mut tui = with_session(TalkativeSession::default());
+    tui.state.rooms.apply_event(
+        soulseek_rs::RoomEvent::List(
+            (0..5)
+                .map(|i| soulseek_rs::types::RoomInfo {
+                    name: format!("room{i:02}"),
+                    user_count: 5 - i,
+                })
+                .collect(),
+        ),
+        None,
+    );
+    tui.state.show_rooms = true;
+
+    mouse(&mut tui, ScrollDown, 0, 0);
+    assert_eq!(tui.state.rooms.list_selected, 3);
+    mouse(&mut tui, ScrollDown, 0, 0);
+    assert_eq!(tui.state.rooms.list_selected, 4, "the last room");
+    mouse(&mut tui, ScrollUp, 0, 0);
+    mouse(&mut tui, ScrollUp, 0, 0);
+    assert_eq!(tui.state.rooms.list_selected, 0);
+}
+
+#[test]
+fn the_wheel_scrolls_a_conversation_while_a_reply_is_being_typed() {
+    let mut tui = tui((0..80)
+        .map(|i| ChatMessageDto {
+            peer: "bob".into(),
+            outgoing: i % 2 == 0,
+            text: format!("msg {i:03}"),
+            at: i,
+        })
+        .collect());
+    tui.state.open_chat("bob".to_string());
+    let screen = screen_of(&mut tui);
+    assert!(screen.contains("msg 079"), "{screen}");
+
+    mouse(&mut tui, ScrollUp, 0, 0);
+    let screen = screen_of(&mut tui);
+    assert!(!screen.contains("msg 079"), "scrolled back: {screen}");
+    assert!(tui.state.chat_composing, "still typing");
+
+    mouse(&mut tui, ScrollDown, 0, 0);
+    let screen = screen_of(&mut tui);
+    assert!(screen.contains("msg 079"), "{screen}");
+}
