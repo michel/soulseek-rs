@@ -372,3 +372,32 @@ fn an_offer_the_client_gave_up_on_cannot_be_accepted_but_a_live_one_can() {
         "an acceptance of an offer the client gave up on starts nothing"
     );
 }
+
+// Dropping a socket with unread bytes makes the kernel answer with a reset
+// rather than a FIN: the blunt hang-up other clients send on the live network.
+#[test]
+fn a_peer_resetting_an_established_connection_is_a_clean_close() {
+    use std::io::Write;
+    let (mut actor, rx, far_end) = connected_actor();
+
+    actor.stream.as_mut().unwrap().write_all(b"unread").unwrap();
+    let mut probe = [0u8; 1];
+    far_end.peek(&mut probe).unwrap();
+    drop(far_end);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let op = loop {
+        actor.tick();
+        if let Ok(op) = rx.try_recv() {
+            break Some(op);
+        }
+        if Instant::now() > deadline {
+            break None;
+        }
+        std::thread::yield_now();
+    };
+
+    match op {
+        Some(ClientOperation::PeerDisconnected(7, _, None)) => {}
+        other => panic!("a reset is a hang-up, not an error, got {other:?}"),
+    }
+}

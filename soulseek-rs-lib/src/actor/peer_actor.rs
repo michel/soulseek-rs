@@ -570,18 +570,7 @@ impl PeerActor {
                         );
                     }
                 }
-                // A peer hanging up a control connection it had already
-                // established is ordinary: other clients close idle peer
-                // sockets while a transfer runs on its own connection. Report
-                // the clean disconnect it is — an error here fails every
-                // download queued with that peer, the one streaming included.
-                // A connection that never established is the other story: the
-                // peer accepted and vanished, which is what the server-brokered
-                // fallback exists for, so that one keeps the error path.
-                Err(ref e)
-                    if e.kind() == io::ErrorKind::UnexpectedEof
-                        && self.established =>
-                {
+                Err(ref e) if self.peer_hung_up(e) => {
                     debug!(
                         "[peer:{}] peer closed the connection",
                         self.peer_username()
@@ -665,10 +654,28 @@ impl PeerActor {
         self.process_dispatcher_messages();
     }
 
+    /// A peer hanging up a control connection it had already established is
+    /// ordinary: other clients close idle peer sockets while a transfer runs
+    /// on its own connection, with a FIN or, when bytes were left unread, a
+    /// reset. A connection that never established is the other story: the
+    /// peer accepted and vanished, which is what the server-brokered fallback
+    /// exists for, so that one keeps the error path.
+    fn peer_hung_up(&self, e: &io::Error) -> bool {
+        self.established
+            && matches!(
+                e.kind(),
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::BrokenPipe
+            )
+    }
+
     fn send_message(&mut self, message: Message) {
         let username = self.peer_username();
         if self.stream.is_none() {
-            error!("Cannot send message: stream is None");
+            debug!(
+                "[peer:{username}] dropping a message: connection already closed"
+            );
             return;
         }
 
@@ -732,6 +739,13 @@ impl PeerActor {
             self.last_activity = Instant::now();
         }
 
+        if let Err(ref e) = outcome
+            && self.peer_hung_up(e)
+        {
+            debug!("[peer:{username}] peer closed the connection");
+            self.disconnect();
+            return;
+        }
         if let Err(e) = outcome {
             error!(
                 "[peer:{}] Error writing message: {}. Disconnecting.",
