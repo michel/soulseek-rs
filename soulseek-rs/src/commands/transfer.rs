@@ -840,6 +840,8 @@ mod tests {
             slots,
             speed,
             username: user.to_string(),
+            queue_length: 0,
+            locked_files: Vec::new(),
         }
     }
 

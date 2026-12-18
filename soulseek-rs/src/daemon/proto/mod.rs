@@ -163,6 +163,8 @@ mod tests {
                 size: 4096,
                 attribs,
             }],
+            queue_length: 3,
+            locked_files: Vec::new(),
         };
 
         let json = serde_json::to_string(&SearchResultDto::from(&original))

@@ -386,6 +386,8 @@ fn files_from_bob(names: &[&str]) -> soulseek_rs::SearchResult {
         slots: 1,
         speed: 0,
         username: "bob".to_string(),
+        queue_length: 0,
+        locked_files: Vec::new(),
     }
 }
 
