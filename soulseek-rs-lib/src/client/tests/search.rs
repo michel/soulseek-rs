@@ -98,6 +98,24 @@ fn a_flood_of_files_fills_a_search_before_the_response_cap() {
 }
 
 #[test]
+fn locked_files_fill_a_search_as_the_files_a_peer_would_send_do() {
+    let mut search = Search {
+        token: 1,
+        results: Vec::new(),
+    };
+    for _ in 0..10 {
+        let mut reply = peer_files(crate::types::MAX_SEARCH_FILES / 2);
+        reply.locked_files = std::mem::take(&mut reply.files);
+        search.accept(reply);
+    }
+    assert_eq!(
+        search.results.len(),
+        2,
+        "two half-cap responses of locked files fill the search"
+    );
+}
+
+#[test]
 fn a_file_the_server_excludes_is_left_out_of_a_reply() {
     // The server's excluded phrases (code 160) police what travels the search
     // network: a matching file whose path carries one must not be offered,

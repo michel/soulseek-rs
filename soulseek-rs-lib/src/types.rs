@@ -107,8 +107,11 @@ impl Search {
     pub fn accept(&mut self, result: SearchResult) {
         // ponytail: counts files linearly per call — bounded by the response
         // cap; a running total would mean a new pub field on Search.
-        let files: usize =
-            self.results.iter().map(|result| result.files.len()).sum();
+        let files: usize = self
+            .results
+            .iter()
+            .map(|result| result.files.len() + result.locked_files.len())
+            .sum();
         if self.results.len() < MAX_SEARCH_RESPONSES && files < MAX_SEARCH_FILES
         {
             self.results.push(result);
