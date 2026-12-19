@@ -14,7 +14,10 @@
 
 mod common;
 
-use common::{CLI_ENV_VARS, Soulfind, cbr_mp3, flac_header, free_port, settle};
+use common::{
+    BusyPeer, CLI_ENV_VARS, Soulfind, busy_peer, cbr_mp3, flac_header,
+    free_port, settle,
+};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -583,6 +586,66 @@ fn the_results_filter_works_the_same_attached_to_a_daemon() {
 
     // Attached, the daemon's login fetches, into the daemon's folder.
     filter_then_download(&mut window, daemon_state.path());
+}
+
+fn the_info_pane_shows_the_queue_at_a_busy_peer(
+    window: &mut Window,
+    mut peer: BusyPeer,
+) {
+    window.press(KeyCode::Char('s'));
+    window.type_text("busy_probe");
+    window.press(KeyCode::Enter);
+    peer.answer("busy_probe", 6);
+    window.run_until(
+        Duration::from_secs(15),
+        "the busy peer's file should reach the Results pane",
+        |tui, _| !tui.state().results_items.is_empty(),
+    );
+
+    window.press(KeyCode::Char('2'));
+    let screen = window.frame();
+    assert_eq!(
+        window.result_names(),
+        [BusyPeer::OPEN_FILE],
+        "the locked file is not listed:\n{screen}"
+    );
+    let queue = screen
+        .split_once("Queue length")
+        .and_then(|(_, rest)| rest.split_whitespace().next());
+    assert_eq!(queue, Some("6"), "{screen}");
+}
+
+#[test]
+fn the_info_pane_shows_how_many_uploads_wait_at_a_busy_peer() {
+    let server = server_or_skip!();
+    let peer = busy_peer("127.0.0.1", server.port(), "tui_e2e_busy_peer");
+    let state = tempfile::tempdir().expect("state dir");
+    let downloads = tempfile::tempdir().expect("download dir");
+    let seeker = Arc::new(server.client("tui_e2e_busy_seeker", Vec::new()));
+    let mut window = Window::open(seeker, state.path(), downloads.path());
+
+    the_info_pane_shows_the_queue_at_a_busy_peer(&mut window, peer);
+}
+
+#[test]
+fn the_info_pane_shows_the_same_queue_attached_to_a_daemon() {
+    let server = server_or_skip!();
+    let peer =
+        busy_peer("127.0.0.1", server.port(), "tui_e2e_busy_daemon_peer");
+    let nothing = tempfile::tempdir().expect("daemon share dir");
+    let daemon_state = tempfile::tempdir().expect("daemon state dir");
+    let (_daemon, session) = attach_to_daemon(
+        &server,
+        "tui_e2e_busy_daemon",
+        nothing.path(),
+        daemon_state.path(),
+    );
+    let state = tempfile::tempdir().expect("state dir");
+    let downloads = tempfile::tempdir().expect("download dir");
+    let mut window =
+        Window::open(Arc::new(session), state.path(), downloads.path());
+
+    the_info_pane_shows_the_queue_at_a_busy_peer(&mut window, peer);
 }
 
 /// Every file under `dir`, however deep.

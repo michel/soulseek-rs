@@ -398,6 +398,7 @@ impl MainTui {
                                 username: result.username.clone(),
                                 speed: result.speed,
                                 slots: result.slots,
+                                queue_length: result.queue_length,
                                 bitrate: file
                                     .attribs
                                     .get(&transfer::ATTR_BITRATE)
