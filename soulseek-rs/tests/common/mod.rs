@@ -3,8 +3,10 @@
 
 #![allow(dead_code)]
 
+use soulseek_rs::message::Message;
 use soulseek_rs::message::server::MessageFactory;
-use soulseek_rs::{Client, ClientSettings, PeerAddress};
+use soulseek_rs::utils::zlib::deflate;
+use soulseek_rs::{Client, ClientSettings, ConnectionType, PeerAddress};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -187,6 +189,106 @@ pub fn silent_peer(host: &str, port: u16, user: &str) -> SilentPeer {
     SilentPeer {
         _session: session,
         _listener: listener,
+    }
+}
+
+pub struct BusyPeer {
+    user: String,
+    session: TcpStream,
+    connection: Option<TcpStream>,
+}
+
+pub fn busy_peer(host: &str, port: u16, user: &str) -> BusyPeer {
+    let mut session = TcpStream::connect((host, port)).expect("server");
+    session
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("read timeout");
+    assert!(
+        log_in(&mut session, user).expect("login reply"),
+        "{user} should log in"
+    );
+    BusyPeer {
+        user: user.to_string(),
+        session,
+        connection: None,
+    }
+}
+
+impl BusyPeer {
+    pub const OPEN_FILE: &'static str = "music\\open.mp3";
+    pub const LOCKED_FILE: &'static str = "music\\locked.flac";
+
+    pub fn answer(&mut self, query: &str, queue_length: u32) {
+        let (searcher, token) = loop {
+            let mut search = self.server_message(26);
+            let searcher = search.read_string();
+            let token = search.read_int32();
+            if search.read_string() == query {
+                break (searcher, token);
+            }
+        };
+        let lookup = MessageFactory::build_get_peer_address(&searcher);
+        self.session
+            .write_all(&lookup.get_buffer())
+            .expect("address lookup");
+        let mut address = self.server_message(3);
+        let _searcher = address.read_string();
+        let _ip = address.read_int32();
+        let port = u16::try_from(address.read_int32())
+            .expect("the searcher's listener port");
+
+        let mut payload = Message::new();
+        payload
+            .write_string(&self.user)
+            .write_int32(token)
+            .write_int32(1)
+            .write_int8(1)
+            .write_string(Self::OPEN_FILE)
+            .write_int64(1000)
+            .write_string("")
+            .write_int32(0)
+            .write_int8(0)
+            .write_int32(900)
+            .write_int32(queue_length)
+            .write_int32(0)
+            .write_int32(1)
+            .write_int8(1)
+            .write_string(Self::LOCKED_FILE)
+            .write_int64(2000)
+            .write_string("")
+            .write_int32(0);
+        let mut reply = Message::new();
+        reply
+            .write_int32(9)
+            .write_raw_bytes(deflate(&payload.get_data()));
+
+        let mut peer = TcpStream::connect(("127.0.0.1", port))
+            .expect("the searcher's listener");
+        let init = MessageFactory::build_peer_init_message(
+            &self.user,
+            ConnectionType::P,
+            0,
+        );
+        peer.write_all(&init.get_buffer()).expect("peer init");
+        peer.write_all(&reply.get_buffer()).expect("search reply");
+        self.connection = Some(peer);
+    }
+
+    fn server_message(&mut self, code: u32) -> Message {
+        loop {
+            let mut len = [0; 4];
+            self.session.read_exact(&mut len).expect("a server message");
+            let mut data = len.to_vec();
+            data.resize(4 + u32::from_le_bytes(len) as usize, 0);
+            self.session
+                .read_exact(&mut data[4..])
+                .expect("a server message");
+            let mut message = Message::new_with_data(data);
+            if message.get_message_code() == code {
+                message.set_pointer(8);
+                return message;
+            }
+        }
     }
 }
 

@@ -13,7 +13,9 @@
 
 mod common;
 
-use common::{CLI_ENV_VARS, Soulfind, free_port, silent_peer};
+use common::{
+    BusyPeer, CLI_ENV_VARS, Soulfind, busy_peer, free_port, silent_peer,
+};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -731,6 +733,45 @@ fn one_clients_work_shows_up_in_another() {
         results(&mut second, 5),
         "both windows read one search cache"
     );
+}
+
+#[test]
+fn search_results_carry_a_peers_queue_length_and_locked_files() {
+    let daemon = daemon_or_skip!();
+    let mut peer = busy_peer("127.0.0.1", daemon.server.port(), "busy_peer");
+    let mut connection = daemon.connect_tcp().expect("tcp");
+    connection
+        .authenticate(Some(&daemon.token()))
+        .expect("an answer");
+    connection
+        .call(
+            r#"{"jsonrpc":"2.0","id":2,"method":"search.start","params":{"query":"busy_probe"}}"#,
+        )
+        .expect("an answer");
+    peer.answer("busy_probe", 3);
+
+    let mut result = serde_json::Value::Null;
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            let reply = connection
+                .call(
+                    r#"{"jsonrpc":"2.0","id":3,"method":"search.results","params":{"query":"busy_probe"}}"#,
+                )
+                .expect("an answer");
+            let parsed: serde_json::Value =
+                serde_json::from_str(&reply).expect("valid JSON");
+            result = parsed["result"]["results"][0].clone();
+            !result.is_null()
+        }),
+        "the peer's reply never reached the daemon"
+    );
+    assert_eq!(result["username"], "busy_peer");
+    assert_eq!(result["queue_length"], 3);
+    assert_eq!(result["files"].as_array().map(Vec::len), Some(1));
+    assert_eq!(result["files"][0]["name"], BusyPeer::OPEN_FILE);
+    assert_eq!(result["locked_files"].as_array().map(Vec::len), Some(1));
+    assert_eq!(result["locked_files"][0]["name"], BusyPeer::LOCKED_FILE);
+    assert_eq!(result["locked_files"][0]["size"], 2000);
 }
 
 /// A client that attaches later starts from the session's state.
