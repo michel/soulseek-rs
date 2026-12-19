@@ -163,6 +163,13 @@ mod tests {
                 size: 4096,
                 attribs,
             }],
+            queue_length: 3,
+            locked_files: vec![File {
+                username: "bob".into(),
+                name: "@@x\\locked.flac".into(),
+                size: 8192,
+                attribs: HashMap::new(),
+            }],
         };
 
         let json = serde_json::to_string(&SearchResultDto::from(&original))
@@ -182,6 +189,9 @@ mod tests {
         // The per-file username is carried by the parent result, so it has to
         // be restored rather than lost.
         assert_eq!(back.files[0].username, "bob");
+        assert_eq!(back.queue_length, 3);
+        assert_eq!(back.locked_files[0].name, "@@x\\locked.flac");
+        assert_eq!(back.locked_files[0].username, "bob");
     }
 
     #[test]

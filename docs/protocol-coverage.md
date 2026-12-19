@@ -92,7 +92,7 @@ ParentIP (73), UserPrivileged (122), NotifyPrivileges (124), AckNotifyPrivileges
 | 0 | PierceFirewall | yes | e2e — download and browse through the server |
 | 1 | PeerInit | yes | e2e — every direct peer test |
 | 4 / 5 | GetShareFileList and its reply | yes | e2e — browsing, in both directions |
-| 9 | FileSearchResponse | yes | e2e — searching, in both directions |
+| 9 | FileSearchResponse | yes | e2e — searching, in both directions, and the queue length and locked files a reply carries |
 | 15 / 16 | UserInfoRequest and its reply | yes | e2e — asking a peer about itself, and answering |
 | 36 / 37 | FolderContentsRequest and its reply | yes | e2e — one folder of a peer's shares |
 | 40 | TransferRequest | yes | e2e — downloads and uploads, and a file asked for with one, as Soulseek.NET does |
@@ -123,8 +123,10 @@ protocol describes:
 
 - **Privately shared (locked) results.** `FileSearchResponse` and
   `SharedFileListResponse` each carry a trailing section for files a peer shares
-  only with buddies. We send an empty one and skip an incoming one, so locked
-  files are neither offered nor seen.
+  only with buddies. We send an empty one. A search reply's locked files are
+  read into `SearchResult::locked_files` and listed by neither the commands nor
+  the window, because their peer would refuse to send them. A browse reply's
+  are still skipped.
 - **Obfuscated connections.** The obfuscated port a peer advertises is parsed
   and stored, but connections are always made in the clear.
 - **Adopting a firewalled child.** A child that cannot reach our listener asks

@@ -102,6 +102,7 @@ fn test_new_from_message() {
     );
     assert_eq!(file.username, "dodigan");
     assert_eq!(file.size, 47184516);
+    assert_eq!(file_search.queue_length, 46);
 }
 
 #[test]
@@ -154,4 +155,71 @@ fn the_trailer_carries_slots_speed_and_queue_length() {
     );
     assert_eq!(body.get_size() - body.get_pointer(), 8);
     assert_eq!((body.read_int32(), body.read_int32()), (0, 0));
+
+    let mut decoded = Message::new_with_data(message.get_buffer());
+    decoded.set_pointer(8);
+    let result = SearchResult::new_from_message(&mut decoded).unwrap();
+    assert_eq!(result.queue_length, 7);
+    assert!(result.locked_files.is_empty());
+}
+
+#[test]
+fn locked_files_and_queue_length_are_decoded_from_the_trailer() {
+    let mut payload = Message::new();
+    payload
+        .write_string("peer")
+        .write_int32(77)
+        .write_int32(1)
+        .write_int8(1)
+        .write_string("music\\open.flac")
+        .write_int64(1000)
+        .write_string("")
+        .write_int32(0)
+        .write_int8(2)
+        .write_int32(5000)
+        .write_int32(4)
+        .write_int32(0)
+        .write_int32(1)
+        .write_int8(1)
+        .write_string("music\\locked.flac")
+        .write_int64(2000)
+        .write_string("")
+        .write_int32(1)
+        .write_int32(0)
+        .write_int32(1411);
+    let mut decoded = Message::new_with_data(deflate(&payload.get_data()));
+    let result = SearchResult::new_from_message(&mut decoded).unwrap();
+    assert_eq!(result.queue_length, 4);
+    assert_eq!(result.files.len(), 1);
+    assert_eq!(result.files[0].name, "music\\open.flac");
+    assert_eq!(result.locked_files.len(), 1);
+    assert_eq!(result.locked_files[0].name, "music\\locked.flac");
+    assert_eq!(result.locked_files[0].size, 2000);
+    assert_eq!(result.locked_files[0].attribs.get(&0), Some(&1411));
+    assert_eq!(result.locked_files[0].username, "peer");
+}
+
+#[test]
+fn a_reply_is_read_as_far_as_its_trailer_goes() {
+    for (trailer, queue_length) in [
+        (&[][..], 0),
+        (&[5], 5),
+        (&[5, 0], 5),
+        (&[5, 0, u32::MAX], 5),
+    ] {
+        let mut payload = Message::new();
+        payload
+            .write_string("peer")
+            .write_int32(77)
+            .write_int32(0)
+            .write_int8(1)
+            .write_int32(900);
+        for &word in trailer {
+            payload.write_int32(word);
+        }
+        let mut reply = Message::new_with_data(deflate(&payload.get_data()));
+        let result = SearchResult::new_from_message(&mut reply).unwrap();
+        assert_eq!(result.queue_length, queue_length, "{trailer:?}");
+        assert!(result.locked_files.is_empty(), "{trailer:?}");
+    }
 }

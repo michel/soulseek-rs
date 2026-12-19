@@ -68,6 +68,8 @@ pub struct SearchResult {
     pub slots: u8,
     pub speed: u32,
     pub username: String,
+    pub queue_length: u32,
+    pub locked_files: Vec<File>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,8 +107,11 @@ impl Search {
     pub fn accept(&mut self, result: SearchResult) {
         // ponytail: counts files linearly per call — bounded by the response
         // cap; a running total would mean a new pub field on Search.
-        let files: usize =
-            self.results.iter().map(|result| result.files.len()).sum();
+        let files: usize = self
+            .results
+            .iter()
+            .map(|result| result.files.len() + result.locked_files.len())
+            .sum();
         if self.results.len() < MAX_SEARCH_RESPONSES && files < MAX_SEARCH_FILES
         {
             self.results.push(result);
@@ -124,38 +129,12 @@ impl SearchResult {
 
         let username = message.read_string();
         let token = message.read_int32();
-        let n_files = message.read_int32();
-        let mut files: Vec<File> = Vec::new();
-        for _ in 0..n_files {
-            // Stop if a hostile n_files count outruns the payload, so a bogus
-            // length can't spin us into a huge allocation loop.
-            if message.get_pointer() >= message.get_size() {
-                break;
-            }
-            message.read_int8();
-            let name = message.read_string();
-            let size = message.read_int64();
-            message.read_string();
-            let n_attribs = message.read_int32();
-            let mut attribs: HashMap<u32, u32> = HashMap::new();
-
-            for _ in 0..n_attribs {
-                // Each attribute is two int32s (8 bytes); guard against a bogus
-                // count since read_int32 does not advance past the buffer end.
-                if message.get_pointer() + 8 > message.get_size() {
-                    break;
-                }
-                attribs.insert(message.read_int32(), message.read_int32());
-            }
-            files.push(File {
-                username: username.clone(),
-                name,
-                size,
-                attribs,
-            });
-        }
+        let files = read_search_files(&mut message, &username);
         let slots = message.read_int8();
         let speed = message.read_int32();
+        let queue_length = message.read_int32();
+        let _unknown = message.read_int32();
+        let locked_files = read_search_files(&mut message, &username);
 
         Ok(Self {
             token,
@@ -163,8 +142,44 @@ impl SearchResult {
             slots,
             speed,
             username,
+            queue_length,
+            locked_files,
         })
     }
+}
+
+fn read_search_files(message: &mut Message, username: &str) -> Vec<File> {
+    let n_files = message.read_int32();
+    let mut files: Vec<File> = Vec::new();
+    for _ in 0..n_files {
+        // Stop if a hostile n_files count outruns the payload, so a bogus
+        // length can't spin us into a huge allocation loop.
+        if message.get_pointer() >= message.get_size() {
+            break;
+        }
+        message.read_int8();
+        let name = message.read_string();
+        let size = message.read_int64();
+        message.read_string();
+        let n_attribs = message.read_int32();
+        let mut attribs: HashMap<u32, u32> = HashMap::new();
+
+        for _ in 0..n_attribs {
+            // Each attribute is two int32s (8 bytes); guard against a bogus
+            // count since read_int32 does not advance past the buffer end.
+            if message.get_pointer() + 8 > message.get_size() {
+                break;
+            }
+            attribs.insert(message.read_int32(), message.read_int32());
+        }
+        files.push(File {
+            username: username.to_owned(),
+            name,
+            size,
+            attribs,
+        });
+    }
+    files
 }
 
 #[derive(Debug, Clone)]

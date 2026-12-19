@@ -84,7 +84,7 @@ const PANES: readonly { num?: number; title: string; body: string }[] = [
   },
   {
     title: 'Info',
-    body: 'Everything about the highlighted result or transfer: user, size, full path, bitrate, length, queue position, free slots.',
+    body: 'Everything about the highlighted result or transfer: user, size, full path, bitrate, length, queue position, free slots, the queue at the peer.',
   },
 ]
 

@@ -473,7 +473,7 @@ the message field empty. `serve`'s `status` is `queued`, `uploading`,
 
 | Command            | Extra fields                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `search`           | `duration`, `lossless`, `slots`, `speed`, `free_slot`                                                                           |
+| `search`           | `duration`, `lossless`, `slots`, `speed`, `free_slot`, `queue_length`                                                           |
 | `browse`           | `directory`, `bitrate`, `duration`                                                                                                                     |
 | `download` / `get` | `user`, remote `path`, `size`, beside the local `file`                                                                          |
 | `whoami`           | `listening`, `listen_port`, `download_dir`, `privilege_seconds`                                                                 |

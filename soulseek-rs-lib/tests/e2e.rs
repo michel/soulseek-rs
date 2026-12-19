@@ -3597,10 +3597,12 @@ fn two_live_searches_never_share_a_token() {
 // Searchers pick sources by the free-slot flag in a reply, and every reply
 // said "free" whatever the queue looked like.
 #[test]
-fn a_search_reply_reports_no_free_slot_while_the_only_slot_is_taken() {
+fn a_search_reply_reports_the_taken_slot_and_the_upload_waiting_behind_it() {
     let server = server_or_skip!();
-    let (share, folder) =
-        queue_share("honest", &["blocker.mp3", "probe_honest.bin"]);
+    let (share, folder) = queue_share(
+        "honest",
+        &["blocker.mp3", "waiter.mp3", "probe_honest.bin"],
+    );
     let (sharer, searcher) = sharer_and_searcher(
         &server,
         &share,
@@ -3634,8 +3636,119 @@ fn a_search_reply_reports_no_free_slot_while_the_only_slot_is_taken() {
     let reply = reply_from(&searcher, query, "e2e_honest_sharer")
         .expect("the sharer answers again");
     assert_eq!(reply.slots, 0, "the only slot is taken");
+    assert_eq!(reply.queue_length, 0, "nothing waits behind it yet");
+
+    let waiter_file = format!("{folder}\\waiter.mp3");
+    let _waiter = queue_as(
+        &server_addr,
+        &listen_addr,
+        "e2e_honest_waiter",
+        &waiter_file,
+    )
+    .expect("waiter queues");
+    assert!(
+        wait_for(
+            || place_of(&sharer, "e2e_honest_waiter", &waiter_file) == Some(1)
+        ),
+        "with the slot held, the next request waits at place 1"
+    );
+
+    let _ = searcher.search(query, Duration::from_secs(1));
+    let reply = reply_from(&searcher, query, "e2e_honest_sharer")
+        .expect("the sharer answers a third time");
+    assert_eq!(reply.queue_length, 1, "one upload is waiting");
 
     let _ = std::fs::remove_dir_all(share);
+}
+
+fn relayed_search_token(session: &mut TcpStream, query: &str) -> u32 {
+    loop {
+        let mut search = expect_code(session, 26, Duration::from_secs(10))
+            .expect("the server relays the search");
+        search.set_pointer(8);
+        let _searcher = search.read_string();
+        let token = search.read_int32();
+        if search.read_string() == query {
+            return token;
+        }
+    }
+}
+
+fn search_reply_with_a_locked_file(
+    username: &str,
+    token: u32,
+    queue_length: u32,
+) -> Message {
+    let mut payload = Message::new();
+    payload
+        .write_string(username)
+        .write_int32(token)
+        .write_int32(1)
+        .write_int8(1)
+        .write_string("music\\open.mp3")
+        .write_int64(1000)
+        .write_string("")
+        .write_int32(0)
+        .write_int8(0)
+        .write_int32(900)
+        .write_int32(queue_length)
+        .write_int32(0)
+        .write_int32(1)
+        .write_int8(1)
+        .write_string("music\\locked.flac")
+        .write_int64(2000)
+        .write_string("")
+        .write_int32(1)
+        .write_int32(1)
+        .write_int32(300);
+    let mut reply = Message::new();
+    reply
+        .write_int32(9)
+        .write_raw_bytes(soulseek_rs::utils::zlib::deflate(
+            &payload.get_data(),
+        ));
+    reply
+}
+
+#[test]
+fn a_peers_locked_files_and_queue_length_reach_the_searcher() {
+    let server = server_or_skip!();
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let port = free_port().expect("searcher port");
+    let mut searcher = Client::with_settings(server.listening_settings(
+        "e2e_locked_searcher",
+        "pw",
+        port,
+    ));
+    searcher.connect().expect("searcher connect");
+    assert!(searcher.login().expect("searcher login"));
+    let mut session = login_raw(&server_addr, "e2e_locked_peer", "pw")
+        .expect("the peer logs in");
+
+    let query = "probe_locked";
+    let _ = searcher.search(query, Duration::from_millis(100));
+    let token = relayed_search_token(&mut session, query);
+    let mut peer =
+        connect_retry(&format!("127.0.0.1:{port}"), Duration::from_secs(5))
+            .expect("the peer dials the searcher");
+    peer.write_all(&peer_init_bytes("e2e_locked_peer", "P", 0))
+        .expect("peer init");
+    peer.write_all(
+        &search_reply_with_a_locked_file("e2e_locked_peer", token, 3)
+            .get_buffer(),
+    )
+    .expect("the reply is sent");
+
+    let reply = reply_from(&searcher, query, "e2e_locked_peer")
+        .expect("the reply reaches the searcher");
+    assert_eq!(reply.queue_length, 3);
+    assert_eq!(reply.files.len(), 1, "a locked file is not a file to fetch");
+    assert_eq!(reply.files[0].name, "music\\open.mp3");
+    assert_eq!(reply.locked_files.len(), 1);
+    assert_eq!(reply.locked_files[0].name, "music\\locked.flac");
+    assert_eq!(reply.locked_files[0].size, 2000);
+    assert_eq!(reply.locked_files[0].attribs.get(&1), Some(&300));
+    assert_eq!(reply.locked_files[0].username, "e2e_locked_peer");
 }
 
 // "Download folder" in SoulseekQt and Nicotine+ asks the sharer for that one
