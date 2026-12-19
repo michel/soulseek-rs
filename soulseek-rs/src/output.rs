@@ -188,6 +188,7 @@ pub struct SearchRecord {
     /// wants to rank rather than just filter.
     pub slots: u8,
     pub speed: u32,
+    pub queue_length: u32,
 }
 
 impl Record for SearchRecord {
@@ -618,6 +619,7 @@ mod tests {
             free_slot: true,
             slots: 1,
             speed: 1000,
+            queue_length: 3,
         }
     }
 
@@ -669,6 +671,7 @@ mod tests {
         assert_eq!(json["free_slot"], true);
         assert_eq!(json["slots"], 1);
         assert_eq!(json["speed"], 1000);
+        assert_eq!(json["queue_length"], 3);
         assert_eq!(json["path"], "@@dir\\01 - Track.mp3");
     }
 

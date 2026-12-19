@@ -95,7 +95,7 @@ Each entry lists the keys of the objects it prints.
 
 **`search <query>`** — one object per matching file:
 `user`, `path`, `size`, `bitrate`, `duration`, `lossless`, `free_slot`, `slots`,
-`speed`. Filters: `--min-bitrate <kbps>`, `--lossless`, `--free-slots`,
+`speed`, `queue_length`. Filters: `--min-bitrate <kbps>`, `--lossless`, `--free-slots`,
 `--exclude <term>` (repeatable), `--extension <ext>` (repeatable, dot optional),
 `--min-size <bytes>`, `--max-size <bytes>`. Also `-n/--limit` (0 means all) and
 `--sort best|size|bitrate|speed`. Every filter given has to be satisfied.

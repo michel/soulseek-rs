@@ -12,8 +12,8 @@
 mod common;
 
 use common::{
-    CLI_ENV_VARS, Soulfind, cbr_mp3, flac_header, free_port, login, settle,
-    silent_peer,
+    BusyPeer, CLI_ENV_VARS, Soulfind, busy_peer, cbr_mp3, flac_header,
+    free_port, login, settle, silent_peer,
 };
 use soulseek_rs::Client;
 use std::io::Write;
@@ -1245,6 +1245,30 @@ fn search_json_says_which_results_are_lossless() {
     assert_eq!(mp3["lossless"], false);
     assert_eq!(mp3["bitrate"], 128);
     assert_eq!(by_name["flt_gamma_keepme.ogg"]["lossless"], false);
+}
+
+#[test]
+fn search_json_reports_the_queue_at_a_busy_peer_and_skips_its_locked_file() {
+    let server = server_or_skip!();
+    let mut peer = busy_peer(&server.host, server.port, "cli_e2e_busy_peer");
+    let answering = std::thread::spawn(move || {
+        peer.answer("busy_probe", 4);
+        peer
+    });
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_busy",
+        &["--search-timeout", "5", "--json", "search", "busy_probe"],
+    );
+    let _peer = answering.join().expect("the peer answers the search");
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    assert_eq!(records(&output).len(), 1, "the locked file is not listed");
+    let found = json_record(&output);
+    assert_eq!(found["user"], "cli_e2e_busy_peer");
+    assert_eq!(found["path"], BusyPeer::OPEN_FILE);
+    assert_eq!(found["free_slot"], false);
+    assert_eq!(found["queue_length"], 4);
 }
 
 #[test]
@@ -3234,6 +3258,7 @@ fn json_records_carry_every_extra_field_the_readme_names() {
                 "slots",
                 "speed",
                 "free_slot",
+                "queue_length",
             ],
         ),
         (

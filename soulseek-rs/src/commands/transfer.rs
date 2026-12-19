@@ -181,6 +181,7 @@ pub fn candidates(
                 free_slot: result.slots > 0,
                 slots: result.slots,
                 speed: result.speed,
+                queue_length: result.queue_length,
             };
             if filter.keeps(Facts::from(&candidate)) {
                 out.push(candidate);
@@ -873,13 +874,16 @@ mod tests {
     }
 
     #[test]
-    fn candidates_carry_bitrate_duration_and_slot_state() {
-        let found = candidates(&sample(), &Filter::default());
+    fn candidates_carry_bitrate_duration_slot_state_and_queue_length() {
+        let mut results = sample();
+        results[1].queue_length = 4;
+        let found = candidates(&results, &Filter::default());
         let best = found.iter().find(|c| c.path == "b\\best.mp3").unwrap();
         assert_eq!(best.bitrate, Some(320));
         assert_eq!(best.duration, Some(200));
         assert!(!best.free_slot);
         assert_eq!(best.speed, 900);
+        assert_eq!(best.queue_length, 4);
     }
 
     /// Build a filter the way a command does, so the tests cover the flag
