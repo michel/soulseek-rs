@@ -68,10 +68,7 @@ pub struct SearchResult {
     pub slots: u8,
     pub speed: u32,
     pub username: String,
-    /// Length of the peer's upload queue from the response trailer. Zero when
-    /// the peer did not send the field (older clients stop after speed).
     pub queue_length: u32,
-    /// Files the peer marked as locked (private). Empty when none were sent.
     pub locked_files: Vec<File>,
 }
 
@@ -129,43 +126,12 @@ impl SearchResult {
 
         let username = message.read_string();
         let token = message.read_int32();
-        let n_files = message.read_int32();
-        let mut files: Vec<File> = Vec::new();
-        for _ in 0..n_files {
-            // Stop if a hostile n_files count outruns the payload, so a bogus
-            // length can't spin us into a huge allocation loop.
-            if message.get_pointer() >= message.get_size() {
-                break;
-            }
-            files.push(read_search_file(&mut message, &username));
-        }
+        let files = read_search_files(&mut message, &username);
         let slots = message.read_int8();
         let speed = message.read_int32();
-
-        // Trailer after speed: queue length, an optional unknown integer, then
-        // the count of locked (private) files followed by those file entries.
-        // Older clients stop right after speed, so each step is guarded by the
-        // remaining length rather than assuming the bytes are there.
-        let mut queue_length = 0;
-        let mut locked_files = Vec::new();
-        if message.get_pointer() + 4 <= message.get_size() {
-            queue_length = message.read_int32();
-            // Most clients send an unknown integer between the queue length and
-            // the locked file count.
-            if message.get_pointer() + 4 <= message.get_size() {
-                message.read_int32();
-            }
-            if message.get_pointer() + 4 <= message.get_size() {
-                let n_locked = message.read_int32();
-                for _ in 0..n_locked {
-                    if message.get_pointer() >= message.get_size() {
-                        break;
-                    }
-                    locked_files
-                        .push(read_search_file(&mut message, &username));
-                }
-            }
-        }
+        let queue_length = message.read_int32();
+        let _unknown = message.read_int32();
+        let locked_files = read_search_files(&mut message, &username);
 
         Ok(Self {
             token,
@@ -179,30 +145,38 @@ impl SearchResult {
     }
 }
 
-/// Read one file entry of a search response: a code byte, the advertised name,
-/// the size, the (discarded) extension, and the attribute pairs.
-fn read_search_file(message: &mut Message, username: &str) -> File {
-    message.read_int8();
-    let name = message.read_string();
-    let size = message.read_int64();
-    message.read_string();
-    let n_attribs = message.read_int32();
-    let mut attribs: HashMap<u32, u32> = HashMap::new();
-
-    for _ in 0..n_attribs {
-        // Each attribute is two int32s (8 bytes); guard against a bogus
-        // count since read_int32 does not advance past the buffer end.
-        if message.get_pointer() + 8 > message.get_size() {
+fn read_search_files(message: &mut Message, username: &str) -> Vec<File> {
+    let n_files = message.read_int32();
+    let mut files: Vec<File> = Vec::new();
+    for _ in 0..n_files {
+        // Stop if a hostile n_files count outruns the payload, so a bogus
+        // length can't spin us into a huge allocation loop.
+        if message.get_pointer() >= message.get_size() {
             break;
         }
-        attribs.insert(message.read_int32(), message.read_int32());
+        message.read_int8();
+        let name = message.read_string();
+        let size = message.read_int64();
+        message.read_string();
+        let n_attribs = message.read_int32();
+        let mut attribs: HashMap<u32, u32> = HashMap::new();
+
+        for _ in 0..n_attribs {
+            // Each attribute is two int32s (8 bytes); guard against a bogus
+            // count since read_int32 does not advance past the buffer end.
+            if message.get_pointer() + 8 > message.get_size() {
+                break;
+            }
+            attribs.insert(message.read_int32(), message.read_int32());
+        }
+        files.push(File {
+            username: username.to_owned(),
+            name,
+            size,
+            attribs,
+        });
     }
-    File {
-        username: username.to_owned(),
-        name,
-        size,
-        attribs,
-    }
+    files
 }
 
 #[derive(Debug, Clone)]
