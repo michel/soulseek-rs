@@ -1069,6 +1069,21 @@
             },
             "type": "array"
           },
+          "locked_files": {
+            "default": [],
+            "description": "Matches the peer will not send to this account: it shares them with\nchosen users only.",
+            "items": {
+              "$ref": "#/components/schemas/FileDto"
+            },
+            "type": "array"
+          },
+          "queue_length": {
+            "default": 0,
+            "description": "Uploads waiting in the peer's queue, as the peer counts them.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "slots": {
             "format": "uint8",
             "maximum": 255,

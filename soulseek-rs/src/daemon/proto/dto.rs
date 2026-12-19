@@ -54,12 +54,23 @@ pub struct SearchResultDto {
     pub slots: u8,
     pub speed: u32,
     pub files: Vec<FileDto>,
-    /// Optional: older daemons omit it.
+    /// Uploads waiting in the peer's queue, as the peer counts them.
     #[serde(default)]
     pub queue_length: u32,
-    /// Optional: older daemons omit it.
+    /// Matches the peer will not send to this account: it shares them with
+    /// chosen users only.
     #[serde(default)]
     pub locked_files: Vec<FileDto>,
+}
+
+impl From<&File> for FileDto {
+    fn from(file: &File) -> Self {
+        Self {
+            name: file.name.clone(),
+            size: file.size,
+            attribs: file.attribs.clone(),
+        }
+    }
 }
 
 impl From<&SearchResult> for SearchResultDto {
@@ -69,24 +80,12 @@ impl From<&SearchResult> for SearchResultDto {
             username: result.username.clone(),
             slots: result.slots,
             speed: result.speed,
-            files: result
-                .files
-                .iter()
-                .map(|file| FileDto {
-                    name: file.name.clone(),
-                    size: file.size,
-                    attribs: file.attribs.clone(),
-                })
-                .collect(),
+            files: result.files.iter().map(FileDto::from).collect(),
             queue_length: result.queue_length,
             locked_files: result
                 .locked_files
                 .iter()
-                .map(|file| FileDto {
-                    name: file.name.clone(),
-                    size: file.size,
-                    attribs: file.attribs.clone(),
-                })
+                .map(FileDto::from)
                 .collect(),
         }
     }
@@ -94,32 +93,20 @@ impl From<&SearchResult> for SearchResultDto {
 
 impl From<SearchResultDto> for SearchResult {
     fn from(dto: SearchResultDto) -> Self {
+        let to_file = |file: FileDto| File {
+            username: dto.username.clone(),
+            name: file.name,
+            size: file.size,
+            attribs: file.attribs,
+        };
         Self {
             token: dto.token,
             slots: dto.slots,
             speed: dto.speed,
-            files: dto
-                .files
-                .into_iter()
-                .map(|file| File {
-                    username: dto.username.clone(),
-                    name: file.name,
-                    size: file.size,
-                    attribs: file.attribs,
-                })
-                .collect(),
-            username: dto.username.clone(),
+            files: dto.files.into_iter().map(to_file).collect(),
             queue_length: dto.queue_length,
-            locked_files: dto
-                .locked_files
-                .into_iter()
-                .map(|file| File {
-                    username: dto.username.clone(),
-                    name: file.name,
-                    size: file.size,
-                    attribs: file.attribs,
-                })
-                .collect(),
+            locked_files: dto.locked_files.into_iter().map(to_file).collect(),
+            username: dto.username,
         }
     }
 }
