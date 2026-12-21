@@ -247,6 +247,7 @@ impl MainTui {
         let download_dir = self.download_dir.clone();
         let use_username_dirs = self.use_username_dirs;
         let preserve_remote_dirs = self.preserve_remote_dirs;
+        let preserve_remote_folder = self.preserve_remote_folder;
         thread::spawn(move || {
             for (path, size) in files {
                 let kept = above
@@ -260,6 +261,7 @@ impl MainTui {
                     kept.unwrap_or(&path),
                     use_username_dirs,
                     preserve_remote_dirs || kept.is_some(),
+                    preserve_remote_folder,
                 )
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new("."))
