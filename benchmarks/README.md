@@ -8,7 +8,7 @@ scripts/stress.sh           # run the default profile
 scripts/stress.sh --save    # ...and store it as the new baseline if it wins
 ```
 
-A run takes about 7 seconds. It spawns a local soulfind, surrounds one real
+A run takes about 7 seconds. It spawns a local Soulfind, surrounds one real
 `Client` with a swarm of mock peers, and drives searches, downloads, uploads and
 browses **at the same time** — the mixing is the point, since every ceiling found
 so far only appeared under a mixed load.
@@ -48,7 +48,12 @@ STRESS_PEERS=2048 STRESS_FILE_KB=8192 scripts/stress.sh
 ```
 
 `STRESS_PEERS` `STRESS_SEARCHES` `STRESS_DOWNLOADS` `STRESS_LEECHERS`
-`STRESS_BROWSES` `STRESS_FILE_KB` `STRESS_TIMEOUT`
+`STRESS_BROWSES` `STRESS_UPLOAD_SLOTS` `STRESS_FILE_KB` `STRESS_TIMEOUT`
+
+`STRESS_CHILDREN` (off by default) adds mock distributed children that dial the client and
+are fed searches by the server while the rest of the load runs; `STRESS_CHILD_SEARCHES` sets
+how many. The report says how many were taken (a client carries at most `MAX_CHILDREN`) and
+how many searches reached them.
 
 ## Reading a failure
 
@@ -62,7 +67,8 @@ where to look:
   cannot quietly shrink a denominator and flatter the score.
 
 `peak threads` counts the whole process — client *and* mock swarm — so treat it
-as a trend, not a client measurement.
+as a trend, not a client measurement. `peak actor threads` counts only the threads the library names
+(`soulseek-*`), which is the client's share; `peak resident` is again the whole process.
 
 `LOG_LEVEL=debug scripts/stress.sh` correlates a stuck peer's name against the
 client's own trace, which is how each ceiling below was actually found.
@@ -78,6 +84,6 @@ client's own trace, which is how each ceiling below was actually found.
 
 ## Requirements
 
-A soulfind binary (`SOULFIND_BIN`, defaulted in `scripts/stress.sh`), or
+A Soulfind binary (`SOULFIND_BIN`, defaulted in `scripts/stress.sh`), or
 `SOULSEEK_TEST_SERVER=host:port` to point at a running server. The script raises
 the descriptor limit — a swarm holds a lot of sockets open.

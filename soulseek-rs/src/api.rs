@@ -121,6 +121,7 @@ pub trait SessionApi: Send + Sync {
     fn uploads(&self) -> Vec<UploadInfo>;
     fn take_upload_events(&self) -> Vec<UploadInfo>;
     fn cancel_upload(&self, username: &str, filename: &str) -> bool;
+    fn remove_upload(&self, username: &str, filename: &str) -> bool;
     fn set_upload_slots(&self, slots: usize);
     fn check_privileges(&self) -> Result<()>;
     fn own_privilege_seconds(&self) -> Option<u32>;
@@ -185,10 +186,17 @@ pub trait SessionApi: Send + Sync {
 
     /// Make `password` this account's password on the server.
     ///
-    /// `Ok(())` means the request reached the server, not that it took it:
-    /// the protocol's own reply to a password change is not read back.
-    // aislop-ignore-next-line complexity/function-too-long -- same scanner bug: bodyless signature measured to EOF. One line.
+    /// Locally `Ok(())` means the request went out, and
+    /// [`Self::password_change_confirmed`] says when the server has taken
+    /// it. A daemon's session answers once the daemon has that confirmation
+    /// and has stored the password.
     fn change_password(&self, password: &str) -> Result<()>;
+
+    /// Whether the server has confirmed `password` as this account's. A
+    /// session that cannot tell says yes.
+    fn password_change_confirmed(&self, _password: &str) -> bool {
+        true
+    }
 }
 
 /// The local session: the library client itself, so `Arc<Client>` is already an
@@ -329,6 +337,10 @@ impl SessionApi for Client {
         Self::cancel_upload(self, username, filename)
     }
 
+    fn remove_upload(&self, username: &str, filename: &str) -> bool {
+        Self::remove_upload(self, username, filename)
+    }
+
     fn set_upload_slots(&self, slots: usize) {
         Self::set_upload_slots(self, slots);
     }
@@ -434,5 +446,9 @@ impl SessionApi for Client {
 
     fn change_password(&self, password: &str) -> Result<()> {
         Self::change_password(self, password)
+    }
+
+    fn password_change_confirmed(&self, password: &str) -> bool {
+        Self::password_change_confirmed(self, password)
     }
 }

@@ -152,6 +152,7 @@ fn build_result_info_lines(file: &FileDisplayData) -> Vec<Line<'static>> {
     lines.push(Line::from(""));
 
     lines.push(free_slots_line(file.slots));
+    lines.push(label_value("Queue length", &file.queue_length.to_string()));
     lines.push(label_value(
         "Upload speed",
         &format_speed(f64::from(file.speed)),
@@ -464,12 +465,15 @@ mod tests {
             username: "bob".to_string(),
             speed: 1_000_000,
             slots: 2,
+            queue_length: 7,
             bitrate: Some(320),
             length_seconds: Some(125),
+            lossless: false,
         };
         let text = lines_to_text(&build_result_info_lines(&file));
         assert!(text.starts_with("track.mp3\n@@x/Music/Album\n"), "{text}");
-        for needle in ["bob", "320 kbps", "2m 05s", "2 available"] {
+        let queue = format!("{:<LABEL_WIDTH$}7", "Queue length");
+        for needle in ["bob", "320 kbps", "2m 05s", "2 available", &queue] {
             assert!(text.contains(needle), "missing {needle}: {text}");
         }
     }

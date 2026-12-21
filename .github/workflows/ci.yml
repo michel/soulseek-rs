@@ -16,6 +16,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # The Soulfind commit the suites are known to pass against. Its master moves
+  # under us otherwise, and a change there fails every pull request here at
+  # once. Move it on purpose, in a pull request of its own.
+  SOULFIND_REV: 27b577dc131025708b2fdc31acc214f70e50f9b6
 
 jobs:
   lint:
@@ -72,9 +76,9 @@ jobs:
         run: cargo test --verbose
 
   e2e:
-    name: End-to-end (soulfind)
+    name: End-to-end (Soulfind)
     # The CLI suite runs twice (own login + against a daemon), ~8 minutes per
-    # pass, plus the library and protocol suites and a soulfind build.
+    # pass, plus the library and protocol suites and a Soulfind build.
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -93,26 +97,28 @@ jobs:
         with:
           compiler: ldc-latest
 
-      - name: Build soulfind server
+      - name: Build Soulfind server
         run: |
-          git clone --depth 1 https://github.com/soulfind-dev/soulfind.git soulfind
+          git init --quiet soulfind
+          git -C soulfind fetch --quiet --depth 1 https://github.com/soulfind-dev/soulfind.git "$SOULFIND_REV"
+          git -C soulfind checkout --quiet FETCH_HEAD
           dub build :server --root soulfind
           test -x soulfind/bin/soulfind
           echo "SOULFIND_BIN=$PWD/soulfind/bin/soulfind" >> "$GITHUB_ENV"
 
-      - name: Run library e2e tests (required against soulfind)
+      - name: Run library e2e tests (required against Soulfind)
         env:
           SOULSEEK_E2E_REQUIRED: "1"
         run: cargo test -p soulseek-rs-lib --test e2e -- --nocapture
 
-      - name: Run CLI e2e tests (required against soulfind)
+      - name: Run CLI e2e tests (required against Soulfind)
         env:
           SOULSEEK_E2E_REQUIRED: "1"
         run: cargo test -p soulseek-rs --test cli_e2e -- --nocapture
 
       # The window over a real session: keys in, a screen out, a peer on the
       # other end. Nothing else opens the TUI against a server.
-      - name: Run TUI e2e tests (required against soulfind)
+      - name: Run TUI e2e tests (required against Soulfind)
         env:
           SOULSEEK_E2E_REQUIRED: "1"
         run: cargo test -p soulseek-rs --test tui_e2e -- --nocapture
@@ -120,7 +126,7 @@ jobs:
       # The control protocol as a third party meets it: the TCP transport, the
       # token, and the gate. None of it is reachable through the command
       # surface, so the CLI suite cannot cover it in either mode.
-      - name: Run daemon protocol e2e tests (required against soulfind)
+      - name: Run daemon protocol e2e tests (required against Soulfind)
         env:
           SOULSEEK_E2E_REQUIRED: "1"
         run: cargo test -p soulseek-rs --test daemon_protocol_e2e -- --nocapture --test-threads=1
@@ -140,7 +146,7 @@ jobs:
   # uploads and browses, and three of the four lost work silently, so the
   # gate is the functional dimensions at 100%, never the throughput number.
   stress:
-    name: Stress (soulfind)
+    name: Stress (Soulfind)
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -159,14 +165,16 @@ jobs:
         with:
           compiler: ldc-latest
 
-      - name: Build soulfind server
+      - name: Build Soulfind server
         run: |
-          git clone --depth 1 https://github.com/soulfind-dev/soulfind.git soulfind
+          git init --quiet soulfind
+          git -C soulfind fetch --quiet --depth 1 https://github.com/soulfind-dev/soulfind.git "$SOULFIND_REV"
+          git -C soulfind checkout --quiet FETCH_HEAD
           dub build :server --root soulfind
           test -x soulfind/bin/soulfind
           echo "SOULFIND_BIN=$PWD/soulfind/bin/soulfind" >> "$GITHUB_ENV"
 
-      # An eighth of the local profile: soulfind on a four-core runner brings
+      # An eighth of the local profile: Soulfind on a four-core runner brings
       # about 150 mock logins online, and the point is lost work, not load.
       - name: Run the stress benchmark with the functional gate
         env:

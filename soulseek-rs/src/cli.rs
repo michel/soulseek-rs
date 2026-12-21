@@ -172,7 +172,8 @@ pub struct Cli {
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub verbose: u8,
 
-    /// Write logs to a file instead of stderr
+    /// Write logs to a file instead of stderr; past 16 MiB it is moved to
+    /// FILE.1 and started again
     #[arg(long, global = true, env = "SOULSEEK_LOG_FILE")]
     pub log_file: Option<PathBuf>,
 }
@@ -189,7 +190,7 @@ pub enum Commands {
     /// Download files by user and remote path
     Download(DownloadArgs),
 
-    /// Transfers in flight
+    /// Cancel transfers or clear finished ones
     #[command(subcommand)]
     Transfer(TransferCommand),
 
@@ -466,7 +467,7 @@ pub enum SortKey {
     Best,
     /// Largest file first
     Size,
-    /// Highest bitrate first
+    /// Lossless first, then highest bitrate
     Bitrate,
     /// Fastest peer first
     Speed,
@@ -487,9 +488,14 @@ pub enum Pick {
 /// `get` and `wish run` all narrow a result set the same way.
 #[derive(Args, Debug, Default, Clone)]
 pub struct FilterArgs {
-    /// Drop results below this bitrate in kbps
+    /// Drop results below this bitrate in kbps; lossless files always pass,
+    /// and any other file without a reported bitrate is dropped
     #[arg(long, value_name = "KBPS")]
     pub min_bitrate: Option<u32>,
+
+    /// Keep only lossless files (FLAC, WAV, AIFF, APE, WavPack, ...)
+    #[arg(long, action = ArgAction::SetTrue)]
+    pub lossless: bool,
 
     /// Keep only peers advertising a free upload slot
     #[arg(long, action = ArgAction::SetTrue)]
@@ -648,6 +654,10 @@ pub enum TransferCommand {
         /// Remote path exactly as printed by `search`, `browse`, or `serve`
         path: String,
     },
+
+    /// Forget every finished download and upload; only a daemon keeps them
+    /// past one command
+    Clear,
 }
 
 /// Watching only lasts as long as the session doing it, so these are aimed at

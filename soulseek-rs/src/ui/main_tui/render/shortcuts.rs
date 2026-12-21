@@ -26,6 +26,7 @@ const HELP_LEFT: &[(&str, &[(&str, &str)])] = &[
             ("W", "every pane back, zoom off, sizes reset"),
             ("click", "focus a pane"),
             ("drag", "resize panes by their borders"),
+            ("wheel", "scroll the pane under it, or the open popup"),
         ],
     ),
     (
@@ -80,6 +81,18 @@ const HELP_RIGHT: &[(&str, &[(&str, &str)])] = &[
             ("a / A", "select all / none"),
             ("Enter", "download the selection"),
             ("/", "filter, Enter keeps it, Esc clears"),
+            (
+                "  br>=320 is:lossless",
+                "320 kbps+ or lossless / lossless only",
+            ),
+            (
+                "  ext:flac -live is:free",
+                "one type / drop a term / free slot",
+            ),
+            (
+                "  size>=20mb sort:bitrate",
+                "size bound / order: size, speed",
+            ),
             ("b", "browse the owner"),
             ("c", "chat rooms"),
         ],
@@ -90,7 +103,7 @@ const HELP_RIGHT: &[(&str, &[(&str, &str)])] = &[
             ("p", "pause / resume"),
             ("x", "cancel"),
             ("r", "retry a failed one"),
-            ("d", "delete a queued or finished one"),
+            ("d", "delete a queued download or a finished one"),
             ("c", "clear every finished one"),
             ("C", "clear every one, cancelling the live ones"),
             ("b", "browse that user"),
@@ -402,6 +415,7 @@ impl MainTui {
                     ("Space", "select"),
                     ("Enter", "download"),
                     ("b", "browse owner"),
+                    ("f", "browse folder"),
                     ("c", "chat"),
                     ("/", "filter"),
                     ("a/A", "select all/none"),

@@ -35,7 +35,8 @@ enthusiasts to share niche music. This repository is that client plus
   `soulseek-rs-lib` and driven end to end against a real server, not a mock.
   See the [coverage table](docs/protocol-coverage.md)
 - **Search & download**: queue from the TUI or fetch in one command with `get`;
-  filter by bitrate, size, file type, free slots, or terms to exclude
+  filter by bitrate, lossless, size, file type, free slots, or terms to
+  exclude (see [Filtering results](#filtering-results))
 - **Wishlist**: `wish add` what nobody has today; `wish run` and
   `serve --wishlist` keep looking on the interval the server sets
 - **Sharing**: `shares add` a directory and your files show up in searches,
@@ -46,7 +47,8 @@ enthusiasts to share niche music. This repository is that client plus
 - **Resumable downloads**: a dead transfer leaves a `.part`, and re-running it
   asks the peer for only what is missing
 - **Cancel a transfer**: `x` in the TUI or `transfer cancel` from a script stops
-  a download, queued or in progress, and deletes its `.part`; uploads too
+  a download, queued or in progress, and deletes its `.part`; uploads too.
+  `c` or `transfer clear` forgets every finished download and upload
 - **Chat rooms**: list, join, and talk in public rooms, several open at once
 - **Private messages**: send and receive, with an inbox in the TUI
 - **Firewalled peers**: browsing and downloads fall back to server-brokered
@@ -78,12 +80,16 @@ table and the handful of payload-level extras still open.
 
 ### Projects using soulseek-rs-lib
 
+- [orf](https://github.com/M0Rf30/orf) — Soulseek client with a desktop app,
+  a daemon with a browser UI and slskd-compatible API, and MusicBrainz-driven
+  automation that tags and imports wanted releases into the library.
 - [seakarr](https://github.com/binhex/seakarr) — automated Soulseek music
   downloader with library quality upgrading.
 
-Built something on the library? Open a PR to add it here, and reserve a client
-minor version in [#12](https://github.com/michel/soulseek-rs/issues/12) so your
-project is identifiable on the network.
+Built something on the library? Open a PR to add it here, and reserve a block
+of client minor versions in
+[#12](https://github.com/michel/soulseek-rs/issues/12) so your project is
+identifiable on the network.
 
 ## Installation
 
@@ -186,9 +192,30 @@ zooms the focused pane to the whole window, `w` hides it so the others widen
 (its number brings it back), and `W` puts the whole layout back. Every list
 takes `↑`/`↓`, `Home`/`End`, `PgUp`/`PgDn` and the vim keys, and `h`/`l` or
 `←`/`→` scroll a long file name, folder or query sideways, `0` and `$` to
-either end. `PgUp`/`PgDn` scroll a chat log back through its history, and `?`
-shows every key for where you are. `s` starts a search, and `S` runs the
-highlighted one again.
+either end. `PgUp`/`PgDn` scroll a chat log back through its history, the mouse
+wheel scrolls the list or log under the pointer, and `?` shows every key for
+where you are. `s` starts a search, and `S` runs the highlighted one again.
+
+`/` in Results filters the list as you type; `Enter` keeps the filter and
+`Esc` clears it. Plain words have to appear in the file name or the user.
+Terms with a prefix do what `search`'s flags do, through the same code, so
+the TUI and the CLI keep the same files:
+
+| Term                         | Keeps                                    | CLI flag                  |
+| ---------------------------- | ---------------------------------------- | ------------------------- |
+| `br>=320` (or `br:320`)      | 320 kbps or better, lossless included    | `--min-bitrate 320`       |
+| `is:lossless`                | only lossless files                      | `--lossless`              |
+| `is:free`                    | only peers that have a free upload slot  | `--free-slots`            |
+| `ext:flac` (`ext:flac,mp3`)  | only these file types                    | `--extension flac`        |
+| `-live`                      | paths that do not contain `live`         | `--exclude live`          |
+| `size>=20mb`, `size<=1gb`    | files within these size bounds           | `--min-size`/`--max-size` |
+| `sort:bitrate`               | everything, ordered (also `size`, `speed`, `best`) | `--sort bitrate` |
+
+Terms and words combine: `/aphex br>=320 -live sort:bitrate`. Sizes take `k`,
+`m` or `g`, in the 1024-based units the pane shows. A term that is half typed
+or does not parse is ignored, so the list does not empty out while you type.
+The Bitrate column shows `lossless` for a lossless file that reports no
+bitrate. `a` selects every row the filter shows and `Enter` downloads them.
 
 `o` opens settings: who this session is logged in as and how much it shares,
 then the download and shared folders. `Enter` on a row acts on it — change the
@@ -360,6 +387,7 @@ soulseek-rs download <USER> <PATH>        # fetch one known file
 soulseek-rs download --stdin              # fetch files listed on stdin
 soulseek-rs get <QUERY>                   # search, pick, and download
 soulseek-rs transfer cancel <USER> <PATH> # stop a download or upload
+soulseek-rs transfer clear                # forget finished transfers
 soulseek-rs wish add|remove|list <QUERY>  # keep looking for something
 soulseek-rs wish run                      # search every stored wish once
 soulseek-rs browse <USER>                 # list a user's shared files
@@ -403,11 +431,12 @@ account of its own can still ask whether one is running. `shares status` and
 `shares reindex` are not among them, because reporting what the network sees
 means logging in and scanning the folders.
 
-Seven commands perform an action and print nothing, answering with their exit
+Eight commands perform an action and print nothing, answering with their exit
 code alone: `room say`, `message send`, `shares add`, `shares remove`,
-`wish remove`, `transfer cancel` and `daemon stop`. `room listen`, `message read` and `serve`
-stream records until `--duration` seconds pass or, with `--follow`, until
-interrupted. The rest print records and exit.
+`wish remove`, `transfer cancel`, `transfer clear` and `daemon stop`.
+`room listen`, `message read` and `serve` stream records until `--duration`
+seconds pass or, with `--follow`, until interrupted. The rest print records and
+exit.
 
 #### Record shapes
 
@@ -444,7 +473,7 @@ the message field empty. `serve`'s `status` is `queued`, `uploading`,
 
 | Command            | Extra fields                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `search`           | `duration`, `slots`, `speed`, `free_slot`                                                                                       |
+| `search`           | `duration`, `lossless`, `slots`, `speed`, `free_slot`, `queue_length`                                                           |
 | `browse`           | `directory`, `bitrate`, `duration`                                                                                                                     |
 | `download` / `get` | `user`, remote `path`, `size`, beside the local `file`                                                                          |
 | `whoami`           | `listening`, `listen_port`, `download_dir`, `privilege_seconds`                                                                 |
@@ -461,6 +490,51 @@ missing reply cannot be misread as a zero.
 `download --stdin` reads back either shape it emits: a JSON object per line,
 or tab-separated text whose first field is the user and last field is the
 path. That is why `search` and `browse` pipe straight into it.
+
+#### Filtering results
+
+`search`, `get` and `wish run` take the same filter flags. A result has to
+satisfy every flag you give:
+
+| Flag                 | Keeps                                                                       |
+| -------------------- | --------------------------------------------------------------------------- |
+| `--min-bitrate KBPS` | lossless files, and other files that report at least `KBPS`                 |
+| `--lossless`         | only lossless files                                                         |
+| `--extension EXT`    | only this file type (`flac`, `.mp3`, ...); repeat it to allow several types |
+| `--exclude TERM`     | results whose path does not contain `TERM`; repeat it for several terms     |
+| `--min-size BYTES`   | files of at least this size                                                 |
+| `--max-size BYTES`   | files of at most this size                                                  |
+| `--free-slots`       | only peers that have a free upload slot                                     |
+
+A file counts as lossless when its extension is a lossless format (FLAC, WAV,
+AIFF, APE, WavPack, TTA, DSF) or when the peer reports a bit depth for it,
+which peers only send for lossless audio. Many peers report no bitrate for
+lossless files, so `--min-bitrate` lets lossless files through on purpose.
+Any other file that reports no bitrate is dropped, because nothing shows that
+it is good enough. With `--json`, each result's `lossless` field shows what
+was decided. `--sort bitrate` puts lossless files first, then the rest by
+bitrate.
+
+```bash
+# 320 kbps or better, lossless included
+soulseek-rs search "boards of canada" --min-bitrate 320
+
+# Lossless only
+soulseek-rs search "boards of canada" --lossless
+
+# High-bitrate MP3 only: the extension filter leaves the lossless files out
+soulseek-rs search "boards of canada" --min-bitrate 320 --extension mp3
+
+# Best quality first: lossless, then the highest bitrate
+soulseek-rs search "boards of canada" --min-bitrate 320 --sort bitrate
+
+# Anything the flags cannot say, jq can: 256 kbps or better, or 24-bit FLAC
+soulseek-rs search "boards of canada" --json \
+  | jq -c 'select(.bitrate >= 256 or (.lossless and (.path | test("24.?bit"; "i"))))'
+```
+
+In the TUI, the Results filter (`/`) takes the same filters as terms such as
+`br>=320` and `is:lossless`; see [The TUI](#the-tui).
 
 #### Recipes
 
@@ -586,9 +660,16 @@ daemon's shares and listener are the ones peers reach.
 
 Downloads run under `--timeout` (300s) and `--max-concurrent-downloads` at a
 time, so an unattended run always ends. An interrupted one resumes: bytes stream
-into `<file>.part` and it is renamed only once whole, so re-running the same
-`download` asks the peer to start at the offset already on disk. Partial files
+into `<file>.<digest>.part`, keyed by user, full remote path, and size. It is
+renamed only once whole, so re-running the same `download` with the same size
+asks the peer to start at the offset already on disk. Partial files
 are never offered to peers, and deleting the `.part` starts over.
+
+Clearing or removing a failed download leaves its `.part`, and nothing deletes
+it afterwards, so asking for the file again picks up where it stopped. While a
+failed download is still listed, a long-running session deletes its `.part` in
+two cases: the download drops out of the last 1,000 finished ones, or the same
+file is requested again at a different size or into a different directory.
 
 ### Configuration
 
@@ -617,6 +698,9 @@ file, in that order of precedence. Flags work before or after the subcommand.
 | `--log-file`                   | `SOULSEEK_LOG_FILE`                 | not a config key             | stderr                    |
 
 Boolean environment variables accept `1`/`0`/`true`/`false`/`yes`/`no`.
+
+A log file is capped: past 16 MiB it is moved to `<file>.1`, replacing the
+previous one, and a fresh file is started.
 `--config <FILE>` (or `SOULSEEK_CONFIG`) reads a different file, `--no-config`
 ignores it entirely, and `SOULSEEK_CONFIG_DIR` and `SOULSEEK_STATE_DIR` relocate
 the config and state directories wholesale. The file lives at
@@ -675,8 +759,11 @@ pass show soulseek-new | soulseek-rs account password --new-password-stdin
 soulseek-rs account logout          # drop this machine's stored password
 ```
 
-The server sends no verdict on a password change, so exit 0 means the request
-went out. The new password replaces the stored one — the daemon's, when the
+The command waits for the server to confirm a password change, so exit 0
+means the server stored it. With no confirmation within ten seconds it fails
+and stores nothing. A daemon or an open window still stores the password if
+the confirmation arrives within the next five minutes; a one-off command has
+exited by then, so check the login before trusting either password. The new password replaces the stored one — the daemon's, when the
 run is routed to a daemon, since that is the login that has to work after a
 restart. `account logout` leaves the account untouched and only clears what
 this machine kept, so the next start asks again.
@@ -747,7 +834,7 @@ cargo fmt
 
 ### End-to-end tests
 
-Four suites run against [soulfind](https://github.com/soulfind-dev/soulfind),
+Four suites run against [Soulfind](https://github.com/soulfind-dev/soulfind),
 a local Soulseek server: `soulseek-rs-lib/tests/e2e.rs` covers the protocol
 library, `soulseek-rs/tests/cli_e2e.rs` drives the binary the way a script
 would, `soulseek-rs/tests/daemon_protocol_e2e.rs` meets the daemon's control
@@ -756,26 +843,39 @@ window with key presses and reads the screen back. All are
 **server-optional**, running when a server is available and skipping
 otherwise, so `cargo test` stays green everywhere.
 
-Every suite spawns soulfind from `SOULFIND_BIN=/path/to/soulfind` (or a
+Every suite spawns Soulfind from `SOULFIND_BIN=/path/to/soulfind` (or a
 `soulfind/bin/soulfind` checkout in a parent directory) on an ephemeral port
 with a throwaway database. The library and CLI suites take
 `SOULSEEK_TEST_SERVER=host:port` first, to run against a server already up.
 
 ```bash
-# Build soulfind once (see its BUILDING.md), then:
+# Build Soulfind once (see its BUILDING.md), then:
 SOULFIND_BIN=/path/to/soulfind/bin/soulfind \
   cargo test --workspace -- --nocapture
 ```
 
-> On macOS, soulfind's `sqlite3_config` call is rejected by the system SQLite
+> On macOS, Soulfind's `sqlite3_config` call is rejected by the system SQLite
 > and the server dies at startup with `SQLite error 7 (out of memory)`, which
 > the suite reports as a skip. Run the tests with
-> `DYLD_LIBRARY_PATH=/opt/homebrew/opt/sqlite/lib` so soulfind picks up
+> `DYLD_LIBRARY_PATH=/opt/homebrew/opt/sqlite/lib` so Soulfind picks up
 > Homebrew's SQLite instead; no patching needed.
+>
+> Soulfind's own event loop does need a patch on macOS. Its kqueue selector
+> lists a socket once for reading and once for writing, and when the first of
+> the two closes the connection the second finds it gone: the server exits
+> with `RangeError@…/conns.d(85)`, and the test that was talking to it fails
+> with `NotConnected` or `Timeout`. Linux, and so CI, is unaffected. Apply the
+> fix, made against the commit CI builds (`SOULFIND_REV`), before building:
+>
+> ```bash
+> git -C /path/to/soulfind apply "$PWD/scripts/soulfind-macos-kqueue.patch"
+> dub build :server --root /path/to/soulfind
+> ```
 
 Set `SOULSEEK_E2E_REQUIRED=1` to turn a missing server into a hard failure
 instead of a skip. CI sets it, so the e2e suite runs against a freshly built
-soulfind instead of skipping.
+Soulfind instead of skipping. The commit it builds is `SOULFIND_REV` in
+`.github/workflows/ci.yml`; check out the same one for the same behaviour.
 
 ### Continuous integration
 
@@ -784,7 +884,7 @@ soulfind instead of skipping.
 - **Format & Clippy**: `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets -- -D warnings`.
 - **Test**: `cargo test --verbose` on Linux, macOS, and Windows.
-- **End-to-end**: builds soulfind from source (LDC + `dub build :server`),
+- **End-to-end**: builds Soulfind from source (LDC + `dub build :server`),
   points `SOULFIND_BIN` at it, and runs all four e2e suites with
   `SOULSEEK_E2E_REQUIRED=1`, so a missing server fails instead of skipping.
 

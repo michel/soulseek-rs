@@ -13,6 +13,7 @@ use ratatui::layout::Position;
 use ratatui::widgets::TableState;
 
 const NAME_SCROLL_STEP: isize = 8;
+const WHEEL_ROWS: isize = 3;
 
 impl MainTui {
     /// One key press, routed to whatever owns the keyboard right now.
@@ -149,6 +150,13 @@ impl MainTui {
             KeyCode::Char('B') => {
                 self.show_own_shares();
                 return;
+            }
+            KeyCode::Char('f') => {
+                if let Some(result) = self.highlighted_result() {
+                    let (user, path) =
+                        (result.username.clone(), result.filename.clone());
+                    self.start_browse_at(user, path);
+                }
             }
             KeyCode::Char('b') => {
                 // From a highlighted search result, browse its owner directly;
@@ -380,9 +388,13 @@ impl MainTui {
 
     /// The list the focus is on and how far one page moves it.
     fn navigate_focused_list(&mut self, key: KeyEvent) -> bool {
-        let focused = self.state.focused_pane;
         let page = self.page_size();
-        let (table, len) = match focused {
+        let (table, len) = self.pane_list(self.state.focused_pane);
+        navigate_list(key, table, len, page)
+    }
+
+    fn pane_list(&mut self, pane: FocusedPane) -> (&mut TableState, usize) {
+        match pane {
             FocusedPane::Searches => (
                 &mut self.state.searches_table_state,
                 self.state.searches.len(),
@@ -395,8 +407,7 @@ impl MainTui {
                 &mut self.state.downloads_table_state,
                 self.state.downloads.len() + self.state.uploads.len(),
             ),
-        };
-        navigate_list(key, table, len, page)
+        }
     }
 
     /// Rows a popup's list shows at once: its inner height less the `chrome`
@@ -567,13 +578,13 @@ impl MainTui {
                 self.toggle_selected_download_pause();
             }
             KeyCode::Char('d') => {
-                self.remove_selected_download();
+                self.remove_selected_transfer();
             }
             KeyCode::Char('r') => {
                 self.retry_selected_download();
             }
             KeyCode::Char('c') => {
-                self.clear_finished_downloads();
+                self.clear_finished_transfers();
             }
             KeyCode::Char('C') => {
                 self.clear_all_transfers();
@@ -583,9 +594,9 @@ impl MainTui {
     }
 
     pub(super) fn handle_mouse_event(&mut self, mouse: MouseEvent) {
+        let at = Position::new(mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                let at = Position::new(mouse.column, mouse.row);
                 // A divider wins over the panes it separates; grabbing one
                 // starts a drag, and the click alone already resizes.
                 if let Some(drag) = self.grabbed_divider(at) {
@@ -593,31 +604,51 @@ impl MainTui {
                     self.apply_resize(drag, at);
                     return;
                 }
-                // The areas are from the last draw. A pane hidden since then, in the
-                // same batch of events, still has one, and is not there to click.
-                let hit = FocusedPane::ALL.into_iter().find(|pane| {
-                    self.state.layout.is_visible(*pane)
-                        && self
-                            .state
-                            .pane_area(*pane)
-                            .is_some_and(|area| area.contains(at))
-                });
-                if let Some(pane) = hit {
+                if let Some(pane) = self.pane_at(at) {
                     self.state.focused_pane = pane;
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(drag) = self.resize_drag {
-                    self.apply_resize(
-                        drag,
-                        Position::new(mouse.column, mouse.row),
-                    );
+                    self.apply_resize(drag, at);
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 self.resize_drag = None;
             }
+            MouseEventKind::ScrollUp => self.scroll_at(at, -WHEEL_ROWS),
+            MouseEventKind::ScrollDown => self.scroll_at(at, WHEEL_ROWS),
             _ => {}
+        }
+    }
+
+    fn pane_at(&self, at: Position) -> Option<FocusedPane> {
+        FocusedPane::ALL.into_iter().find(|pane| {
+            self.state
+                .pane_area(*pane)
+                .is_some_and(|area| area.contains(at))
+        })
+    }
+
+    fn scroll_at(&mut self, at: Position, rows: isize) {
+        if self.state.show_help {
+            return self.state.help_view.scroll(rows);
+        }
+        if self.state.show_messages {
+            return self.state.chat_view.scroll(rows);
+        }
+        if self.state.show_browse {
+            return self.jump_browse(ListJump::Rows(rows));
+        }
+        if self.state.show_rooms {
+            return self.scroll_rooms(rows);
+        }
+        if self.state.settings.is_some() {
+            return;
+        }
+        if let Some(pane) = self.pane_at(at) {
+            let (table, len) = self.pane_list(pane);
+            jump_list(table, len, ListJump::Rows(rows));
         }
     }
 
@@ -813,13 +844,17 @@ fn navigate_list(
             let Some(jump) = list_jump(key, page) else {
                 return false;
             };
-            if len > 0 {
-                let current = table.selected().unwrap_or(0);
-                table.select(Some(jumped(current, len, jump)));
-            }
+            jump_list(table, len, jump);
         }
     }
     true
+}
+
+fn jump_list(table: &mut TableState, len: usize, jump: ListJump) {
+    if len > 0 {
+        let current = table.selected().unwrap_or(0);
+        table.select(Some(jumped(current, len, jump)));
+    }
 }
 
 /// Move a table's selection one row, wrapping at either end.

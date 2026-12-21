@@ -1,13 +1,13 @@
-//! End-to-end integration tests against a real Soulseek server (soulfind).
+//! End-to-end integration tests against a real Soulseek server (Soulfind).
 //!
 //! These tests are SERVER-OPTIONAL so `cargo test` stays green everywhere:
 //!   * If `SOULSEEK_TEST_SERVER=host:port` is set, they connect to it.
-//!   * Else if a soulfind binary is found (via `SOULFIND_BIN`, or a sibling
+//!   * Else if a Soulfind binary is found (via `SOULFIND_BIN`, or a sibling
 //!     `../soulfind/bin/soulfind` checkout), they spawn it on an ephemeral port
 //!     with a throwaway database.
 //!   * Else they SKIP with a printed notice (the test still passes).
 //!
-//! To run them against a locally built soulfind:
+//! To run them against a locally built Soulfind:
 //! ```sh
 //! SOULFIND_BIN=/path/to/soulfind \
 //!   cargo test -p soulseek-rs-lib --test e2e -- --nocapture
@@ -27,12 +27,12 @@ use soulseek_rs::message::distributed;
 use soulseek_rs::message::server::MessageFactory;
 use soulseek_rs::{
     Client, ClientSettings, ClientVersion, ConnectionType, DownloadStatus,
-    PeerAddress, SessionLoss, UploadStatus,
+    PeerAddress, SessionLoss, SoulseekRs, UploadStatus,
 };
 
 /// Only one test at a time may drive a server.
 ///
-/// Each of these tests runs its own soulfind plus real clients and, for the
+/// Each of these tests runs its own Soulfind plus real clients and, for the
 /// queue tests, peer sockets held open on purpose. Letting the harness start a
 /// handful of those at once starves them, and a login that goes unanswered
 /// fails a test for a reason that has nothing to do with the code under test:
@@ -41,7 +41,7 @@ use soulseek_rs::{
 /// reason.
 static SERVER_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A Soulseek server to test against: either a child soulfind process we
+/// A Soulseek server to test against: either a child Soulfind process we
 /// spawned, or an external server referenced by `SOULSEEK_TEST_SERVER`.
 struct TestServer {
     host: String,
@@ -75,10 +75,10 @@ impl TestServer {
         Self::spawn(gate)
     }
 
-    /// Spawn a local soulfind on an ephemeral port with a throwaway database.
+    /// Spawn a local Soulfind on an ephemeral port with a throwaway database.
     ///
-    /// soulfind exits if its port is taken between `free_port()` handing it
-    /// out and soulfind binding it, so a child that dies is retried on a
+    /// Soulfind exits if its port is taken between `free_port()` handing it
+    /// out and Soulfind binding it, so a child that dies is retried on a
     /// fresh port rather than read as a missing server.
     fn spawn(gate: std::sync::MutexGuard<'static, ()>) -> Option<Self> {
         let bin = soulfind_binary()?;
@@ -98,13 +98,16 @@ impl TestServer {
                 .spawn()
                 .ok()?;
 
-            // A child that has exited is never taken as up: soulfind exits
-            // when its port is gone, and whoever took it may answer instead.
+            // A child that has exited is never taken as up: Soulfind exits
+            // when its port is gone, and whoever took it may accept a
+            // connection, but only a Soulseek server answers a login.
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline
                 && child.try_wait().ok().flatten().is_none()
             {
-                if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                if answers_login(port)
+                    && child.try_wait().ok().flatten().is_none()
+                {
                     return Some(Self {
                         host: "127.0.0.1".to_string(),
                         port,
@@ -183,6 +186,11 @@ fn free_port() -> Option<u16> {
     listener.local_addr().ok().map(|addr| addr.port())
 }
 
+/// Whether whatever listens on `port` answers a login the way Soulfind does.
+fn answers_login(port: u16) -> bool {
+    login_raw(&format!("127.0.0.1:{port}"), "e2e_probe", "pw").is_ok()
+}
+
 fn wait_until_listening(
     host: &str,
     port: u16,
@@ -216,11 +224,11 @@ macro_rules! server_or_skip {
                     .is_ok_and(|v| v != "0" && !v.is_empty());
                 assert!(
                     !required,
-                    "SOULSEEK_E2E_REQUIRED is set but no soulfind server could \
+                    "SOULSEEK_E2E_REQUIRED is set but no Soulfind server could \
                      be started (set SOULFIND_BIN or SOULSEEK_TEST_SERVER)"
                 );
                 println!(
-                    "e2e skipped: no soulfind server (set SOULFIND_BIN or \
+                    "e2e skipped: no Soulfind server (set SOULFIND_BIN or \
                      SOULSEEK_TEST_SERVER to run)"
                 );
                 return;
@@ -234,9 +242,9 @@ fn connect_and_login_succeed() {
     let server = server_or_skip!();
     let mut client =
         Client::with_settings(server.settings("e2e_user", "e2e_pw"));
-    client.connect().expect("connect to soulfind");
-    let logged_in = client.login().expect("login to soulfind");
-    assert!(logged_in, "login should succeed (soulfind auto-registers)");
+    client.connect().expect("connect to Soulfind");
+    let logged_in = client.login().expect("login to Soulfind");
+    assert!(logged_in, "login should succeed (Soulfind auto-registers)");
 }
 
 #[test]
@@ -432,7 +440,7 @@ fn login_succeeds_with_listener_enabled() {
 fn wrong_password_is_rejected() {
     let server = server_or_skip!();
 
-    // soulfind auto-registers a username on first login and binds it to that
+    // Soulfind auto-registers a username on first login and binds it to that
     // password, so a second login with a different password must be rejected.
     let user = "e2e_pw_user";
     let mut first =
@@ -452,6 +460,46 @@ fn wrong_password_is_rejected() {
     assert!(
         !matches!(second.login(), Ok(true)),
         "a mismatched password must not be accepted"
+    );
+}
+
+fn login_refusal(
+    server: &TestServer,
+    username: &str,
+    password: &str,
+) -> (String, Option<String>) {
+    let mut client = Client::with_settings(server.settings(username, password));
+    client.connect().expect("connect");
+    match client.login() {
+        Err(SoulseekRs::LoginRejected { reason, detail }) => (reason, detail),
+        other => panic!("expected a refusal with a reason, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_login_says_why() {
+    let server = server_or_skip!();
+
+    let user = "e2e_reason_user";
+    let mut first = Client::with_settings(server.settings(user, "right"));
+    first.connect().expect("connect");
+    assert!(first.login().expect("registering login"));
+    drop(first);
+
+    assert_eq!(
+        login_refusal(&server, user, "wrong"),
+        ("INVALIDPASS".to_string(), None)
+    );
+    assert_eq!(
+        login_refusal(&server, "e2e_reason_other", ""),
+        ("EMPTYPASSWORD".to_string(), None)
+    );
+    assert_eq!(
+        login_refusal(&server, &"n".repeat(64), "pw"),
+        (
+            "INVALIDUSERNAME".to_string(),
+            Some("Nick too long.".to_string())
+        )
     );
 }
 
@@ -685,7 +733,15 @@ fn run_mock_uploader_offering_after(
 
     p.write_all(&transfer_request(cfg).get_buffer())?;
     p.flush()?;
-    let mut msg = expect_code(&mut p, 41, Duration::from_secs(10))?;
+    read_transfer_response(&mut p)
+}
+
+/// The next TransferResponse (peer code 41) on `peer`: whether it allows the
+/// transfer, and the reason when it does not.
+fn read_transfer_response(
+    peer: &mut TcpStream,
+) -> std::io::Result<(bool, String)> {
+    let mut msg = expect_code(peer, 41, Duration::from_secs(10))?;
     msg.set_pointer(8);
     let _token = msg.read_int32();
     let allowed = msg.read_bool();
@@ -1052,11 +1108,16 @@ fn cancel_mid_transfer(peer_username: &str, stall_after: Option<usize>) {
         )
         .expect("start download");
 
-    let part = download_dir.join(format!("{filename}.part"));
-    assert!(
-        wait_for(|| part.exists()),
-        "the transfer should be streaming"
-    );
+    let partial_exists = || {
+        std::fs::read_dir(&download_dir).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "part")
+        })
+    };
+    assert!(wait_for(partial_exists), "the transfer should be streaming");
     if stall_after.is_some() {
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -1076,7 +1137,7 @@ fn cancel_mid_transfer(peer_username: &str, stall_after: Option<usize>) {
         }
     }
     assert!(cancelled, "the status channel should report the cancel");
-    assert!(wait_for(|| !part.exists()), "the partial file should go");
+    assert!(wait_for(|| !partial_exists()), "the partial file should go");
     assert!(!download_dir.join(filename).exists());
     assert!(client.get_all_downloads().iter().any(|d| {
         d.filename == filename && matches!(d.status, DownloadStatus::Cancelled)
@@ -1174,13 +1235,52 @@ fn a_cancelled_queued_download_declines_the_peers_offer() {
     assert!(client.get_all_downloads().iter().any(|d| {
         d.filename == filename && matches!(d.status, DownloadStatus::Cancelled)
     }));
-    assert!(!download_dir.join(format!("{filename}.part")).exists());
+    assert!(std::fs::read_dir(&download_dir).unwrap().next().is_none());
     let _ = std::fs::remove_dir_all(&download_dir);
+}
+
+#[test]
+fn an_upload_offer_for_a_file_we_never_asked_for_is_refused() {
+    let server = server_or_skip!();
+
+    let listen_port = free_port().expect("free listen port");
+    let mut client = Client::with_settings(server.listening_settings(
+        "e2e_unasked_dl",
+        "pw",
+        listen_port,
+    ));
+    client.connect().expect("connect");
+    assert!(client.login().expect("login"));
+
+    let mut peer = connect_retry(
+        &format!("127.0.0.1:{listen_port}"),
+        Duration::from_secs(5),
+    )
+    .expect("peer connection");
+    peer.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    peer.write_all(&peer_init_bytes("e2e_unasked_peer", "P", 0))
+        .expect("peer init");
+    let mut offer = Message::new();
+    offer
+        .write_int32(40)
+        .write_int32(1)
+        .write_int32(77)
+        .write_string("music\\never_asked.mp3")
+        .write_int64(10);
+    peer.write_all(&offer.get_buffer()).expect("offer");
+    peer.flush().expect("flush");
+
+    assert_eq!(
+        read_transfer_response(&mut peer).expect("an answer to the offer"),
+        (false, "Cancelled".to_string())
+    );
 }
 
 fn refusal_fails_the_download_quickly(
     peer_username: &str,
     build_refusal: impl FnOnce(&str) -> Message,
+    reason: &str,
 ) {
     let server = server_or_skip!();
 
@@ -1226,11 +1326,11 @@ fn refusal_fails_the_download_quickly(
         .expect("start download");
 
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mut failed = false;
+    let mut failure = None;
     while Instant::now() < deadline {
         match status_rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(DownloadStatus::Failed(_)) => {
-                failed = true;
+            Ok(DownloadStatus::Failed(reason)) => {
+                failure = Some(reason);
                 break;
             }
             Ok(DownloadStatus::Completed) => {
@@ -1242,28 +1342,39 @@ fn refusal_fails_the_download_quickly(
     let _ = uploader.join();
     let _ = std::fs::remove_dir_all(&download_dir);
 
-    assert!(failed, "the peer's refusal should fail the download fast");
+    assert_eq!(
+        failure.expect("the peer's refusal should fail the download fast"),
+        Some(reason.to_string())
+    );
 }
 
 #[test]
 fn an_upload_failed_reply_fails_the_download_quickly() {
-    refusal_fails_the_download_quickly("e2e_failing_peer", |filename| {
-        let mut refusal = Message::new();
-        refusal.write_int32(46).write_string(filename);
-        refusal
-    });
+    refusal_fails_the_download_quickly(
+        "e2e_failing_peer",
+        |filename| {
+            let mut refusal = Message::new();
+            refusal.write_int32(46).write_string(filename);
+            refusal
+        },
+        "The upload failed on the other side",
+    );
 }
 
 #[test]
-fn an_upload_denied_reply_fails_the_download_quickly() {
-    refusal_fails_the_download_quickly("e2e_denying_peer", |filename| {
-        let mut refusal = Message::new();
-        refusal
-            .write_int32(50)
-            .write_string(filename)
-            .write_string("File not shared.");
-        refusal
-    });
+fn an_upload_denied_reply_fails_the_download_with_the_peers_reason() {
+    refusal_fails_the_download_quickly(
+        "e2e_denying_peer",
+        |filename| {
+            let mut refusal = Message::new();
+            refusal
+                .write_int32(50)
+                .write_string(filename)
+                .write_string("Too many files");
+            refusal
+        },
+        "Too many files",
+    );
 }
 
 #[test]
@@ -1284,13 +1395,14 @@ fn an_interrupted_download_resumes_from_its_partial_file() {
     let size = content.len() as u64;
     let already_have = 800usize;
     let download_dir = unique_download_dir();
+    // The digest is of this peer, remote path and size. Spelled out, so a
+    // change to how partials are named shows up here: it would strand every
+    // partial already on a user's disk.
+    let part_path = download_dir.join("resumed_file.bin.25caf4da.part");
 
     // Stand in for a transfer that died after 800 of 2000 bytes.
-    std::fs::write(
-        download_dir.join(format!("{filename}.part")),
-        &content[..already_have],
-    )
-    .expect("seed the partial file");
+    std::fs::write(&part_path, &content[..already_have])
+        .expect("seed the partial file");
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let cfg = MockUpload {
@@ -1340,7 +1452,7 @@ fn an_interrupted_download_resumes_from_its_partial_file() {
         "the resumed prefix and the fetched tail should form the whole file"
     );
     assert!(
-        !download_dir.join(format!("{filename}.part")).exists(),
+        !part_path.exists(),
         "the .part should be renamed away once complete"
     );
 
@@ -1350,7 +1462,7 @@ fn an_interrupted_download_resumes_from_its_partial_file() {
 #[test]
 fn soulfind_brokers_connect_to_peer_between_users() {
     // The firewalled download mode relies on the server forwarding a
-    // ConnectToPeer request to the target user. Confirm soulfind does this: a
+    // ConnectToPeer request to the target user. Confirm Soulfind does this: a
     // requester (with a wait port so the server knows its address) asks the
     // server to broker a connection to an online target, and the target must
     // receive a forwarded ConnectToPeer (server code 18) naming the requester.
@@ -1396,7 +1508,7 @@ fn soulfind_brokers_connect_to_peer_between_users() {
 // ---------------------------------------------------------------------------
 // Direct-connection download: the client initiates the peer connection.
 //
-// Here the mock is a server-registered peer. It logs in to soulfind and
+// Here the mock is a server-registered peer. It logs in to Soulfind and
 // advertises a listen port (SetWaitPort), so when our client asks the server
 // for the peer's address (GetPeerAddress) and dials it directly, the mock
 // accepts that inbound P connection and then serves the file. This exercises
@@ -1440,7 +1552,7 @@ fn run_mock_direct_peer(cfg: &MockDirectUpload) -> std::io::Result<()> {
     }
 
     // 2. Bind the peer listener, then advertise its port so the server can hand
-    //    our address to the downloader. Bind all interfaces: soulfind reports
+    //    our address to the downloader. Bind all interfaces: Soulfind reports
     //    the host's LAN address (not 127.0.0.1), and the downloader dials that.
     let listener = std::net::TcpListener::bind(("0.0.0.0", cfg.listen_port))?;
     srv.write_all(
@@ -1741,7 +1853,7 @@ fn a_file_downloads_from_a_firewalled_peer_via_server_broker() {
 // ---------------------------------------------------------------------------
 
 /// A sharer serving `share_dir` and a searcher, both logged in and listening,
-/// after a beat for soulfind to register both SetWaitPorts.
+/// after a beat for Soulfind to register both SetWaitPorts.
 fn sharer_and_searcher(
     server: &TestServer,
     share_dir: &std::path::Path,
@@ -1937,6 +2049,64 @@ fn a_runtime_share_update_is_visible_to_browsers() {
             .any(|d| d.files.iter().any(|f| f.name == "late.mp3")),
         "the listing should include the file shared at runtime"
     );
+
+    let _ = std::fs::remove_dir_all(share_dir);
+}
+
+#[test]
+fn share_counts_changed_at_runtime_survive_a_relogin() {
+    fn assert_counts(observer: &Client, username: &str, expected: (u32, u32)) {
+        observer.request_user_info(username).unwrap();
+        assert!(
+            wait_for(|| {
+                let counts = observer
+                    .user_info(username)
+                    .and_then(|info| info.stats)
+                    .map(|stats| (stats.shared_folders, stats.shared_files));
+                if counts == Some(expected) {
+                    return true;
+                }
+                if counts.is_some() {
+                    observer.request_user_info(username).unwrap();
+                }
+                false
+            }),
+            "the server should report {expected:?} for {username}"
+        );
+    }
+
+    let server = server_or_skip!();
+    let username = "e2e_share_counts_relogin";
+    let mut sharer = Client::with_settings(server.settings(username, "pw"));
+    sharer.connect().expect("sharer connect");
+    assert!(sharer.login().expect("sharer login"));
+
+    let mut observer = Client::with_settings(
+        server.settings("e2e_share_counts_observer", "pw"),
+    );
+    observer.connect().expect("observer connect");
+    assert!(observer.login().expect("observer login"));
+    assert_counts(&observer, username, (0, 0));
+
+    let share_dir = unique_download_dir();
+    for name in ["one.mp3", "two.mp3"] {
+        std::fs::write(share_dir.join(name), b"music").unwrap();
+    }
+    sharer
+        .set_shared_directories(vec![share_dir.display().to_string()])
+        .expect("runtime share update");
+    assert_counts(&observer, username, (1, 2));
+
+    let mut replacement =
+        Client::with_settings(server.settings(username, "pw"));
+    replacement.connect().expect("replacement connect");
+    assert!(replacement.login().expect("replacement login"));
+    assert!(wait_for(
+        || sharer.session_loss() == Some(SessionLoss::Displaced)
+    ));
+
+    assert!(sharer.login().expect("relogin the same sharer"));
+    assert_counts(&observer, username, (1, 2));
 
     let _ = std::fs::remove_dir_all(share_dir);
 }
@@ -2396,7 +2566,7 @@ fn the_server_reports_another_users_status_and_share_counts() {
 /// goes quiet. Returned so the caller can keep it alive: dropping the streams
 /// would release the slot it is holding.
 struct QueueingPeer {
-    _server: TcpStream,
+    server: TcpStream,
     peer: TcpStream,
 }
 
@@ -2415,6 +2585,37 @@ impl QueueingPeer {
         let _ = self.peer.set_read_timeout(Some(timeout));
         read_until_code(&mut self.peer, 40, timeout).is_some()
     }
+
+    /// Wait for the upload offer and return the token it carries.
+    fn offered_token(&mut self) -> u32 {
+        let mut offer =
+            expect_code(&mut self.peer, 40, Duration::from_secs(10))
+                .expect("an upload offer");
+        offer.set_pointer(8);
+        let _direction = offer.read_int32();
+        offer.read_int32()
+    }
+
+    fn answer_offer(&mut self, token: u32, refusal: Option<&str>) {
+        self.peer
+            .write_all(&transfer_response(token, refusal).get_buffer())
+            .expect("answer the offer");
+        self.peer.flush().expect("flush");
+    }
+}
+
+/// A TransferResponse (peer code 41) allowing the transfer under `token`, or
+/// refusing it for the reason given.
+fn transfer_response(token: u32, refusal: Option<&str>) -> Message {
+    let mut response = Message::new();
+    response
+        .write_int32(41)
+        .write_int32(token)
+        .write_bool(refusal.is_none());
+    if let Some(reason) = refusal {
+        response.write_string(reason);
+    }
+    response
 }
 
 fn queue_as(
@@ -2431,10 +2632,7 @@ fn queue_as(
     queue.write_int32(43).write_string(filename);
     peer.write_all(&queue.get_buffer())?;
     peer.flush()?;
-    Ok(QueueingPeer {
-        _server: server,
-        peer,
-    })
+    Ok(QueueingPeer { server, peer })
 }
 
 /// Wait for `check` to hold, polling the client's view of its own queue.
@@ -2466,8 +2664,8 @@ fn place_of(sharer: &Client, username: &str, filename: &str) -> Option<u32> {
 }
 
 /// Set `column` ("privileges", or "admin" for the user whose private
-/// messages to "server" are commands) on `username` in soulfind's own
-/// database, good for a day: soulfind stores both as the unix timestamp
+/// messages to "server" are commands) on `username` in Soulfind's own
+/// database, good for a day: Soulfind stores both as the unix timestamp
 /// they expire at.
 ///
 /// `false` means it could not be done — an external server, or no `sqlite3`
@@ -2489,7 +2687,7 @@ fn grant(server: &TestServer, username: &str, column: &str) -> bool {
 }
 
 /// A share directory of its own, so the virtual paths a peer has to name are
-/// predictable: soulfind-facing paths are `<folder name>\<file>`.
+/// predictable: Soulfind-facing paths are `<folder name>\<file>`.
 fn queue_share(label: &str, files: &[&str]) -> (PathBuf, String) {
     // Keyed on the thread as well as the process, matching
     // `unique_download_dir`: two tests are two threads, and a shared folder
@@ -2593,7 +2791,7 @@ fn a_privileged_peer_overtakes_one_already_waiting_for_a_slot() {
     );
     if !grant(&server, "e2e_q_donor", "privileges") {
         eprintln!(
-            "privilege e2e skipped: cannot write soulfind's database (needs a \
+            "privilege e2e skipped: cannot write Soulfind's database (needs a \
              locally spawned server and sqlite3)"
         );
         return;
@@ -2611,7 +2809,7 @@ fn a_privileged_peer_overtakes_one_already_waiting_for_a_slot() {
     sharer.set_upload_slots(1);
     let listen_addr = format!("127.0.0.1:{sharer_port}");
 
-    // Not every soulfind build answers login with a populated code-69 list, so
+    // Not every Soulfind build answers login with a populated code-69 list, so
     // a server that names nobody is a skip rather than a failure — the
     // re-ranking itself is covered by `client::upload_queue::context_tests`.
     if !wait_for(|| sharer.is_privileged("e2e_q_donor")) {
@@ -2709,6 +2907,148 @@ fn a_peer_asking_where_it_sits_is_answered_with_its_place() {
     answer.set_pointer(8);
     assert_eq!(answer.read_string(), asker_file);
     assert_eq!(answer.read_int32(), 1, "and it should carry the real place");
+
+    let _ = std::fs::remove_dir_all(share);
+}
+
+/// A logged-in client sharing `share`, and the address its listener is on.
+fn sharing(
+    server: &TestServer,
+    username: &str,
+    share: &std::path::Path,
+) -> (Client, String) {
+    let port = free_port().expect("sharer port");
+    let mut sharer = Client::with_settings(ClientSettings {
+        shared_directories: vec![share.display().to_string()],
+        ..server.listening_settings(username, "pw", port)
+    });
+    sharer.connect().expect("sharer connect");
+    assert!(sharer.login().expect("sharer login"));
+    (sharer, format!("127.0.0.1:{port}"))
+}
+
+#[test]
+fn a_request_for_a_file_we_do_not_share_is_refused() {
+    let server = server_or_skip!();
+    let (share, folder) = queue_share("unshared", &["here.mp3"]);
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let (_sharer, listen_addr) = sharing(&server, "e2e_q_nsharer", &share);
+
+    let missing = format!("{folder}\\gone.mp3");
+    let mut asker =
+        queue_as(&server_addr, &listen_addr, "e2e_q_nasker", &missing)
+            .expect("asker queues");
+
+    let mut refusal = expect_code(&mut asker.peer, 50, Duration::from_secs(10))
+        .expect("an UploadDenied should come back");
+    refusal.set_pointer(8);
+    assert_eq!(refusal.read_string(), missing);
+    assert_eq!(refusal.read_string(), "File not shared.");
+
+    let _ = std::fs::remove_dir_all(share);
+}
+
+/// Open the file connection a sharer brokers to a peer nobody can dial:
+/// answer the ConnectToPeer the server relays on `server` by connecting back
+/// to `listen_addr`, read past the transfer token, and ask for the file from
+/// `offset`.
+fn open_brokered_file_connection(
+    server: &mut TcpStream,
+    listen_addr: &str,
+    offset: u64,
+) -> std::io::Result<TcpStream> {
+    let mut ctp = expect_code(server, 18, Duration::from_secs(15))?;
+    ctp.set_pointer(8);
+    let _who = ctp.read_string();
+    let _conn_type = ctp.read_string();
+    let _ip = ctp.read_int32();
+    let _port = ctp.read_int32();
+    let connect_token = ctp.read_int32();
+
+    let mut f = connect_retry(listen_addr, Duration::from_secs(5))?;
+    f.set_read_timeout(Some(Duration::from_secs(10)))?;
+    f.write_all(
+        &MessageFactory::build_pierce_firewall_message(connect_token)
+            .get_buffer(),
+    )?;
+    let mut transfer_token = [0u8; 4];
+    f.read_exact(&mut transfer_token)?;
+    f.write_all(&offset.to_le_bytes())?;
+    Ok(f)
+}
+
+fn legacy_transfer_request(token: u32, filename: &str) -> Message {
+    let mut request = Message::new();
+    request
+        .write_int32(40)
+        .write_int32(0)
+        .write_int32(token)
+        .write_string(filename);
+    request
+}
+
+#[test]
+fn a_file_asked_for_with_a_transfer_request_is_queued_and_served() {
+    let server = server_or_skip!();
+    let (share, folder) = queue_share("legacy", &["old.mp3"]);
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let (_sharer, listen_addr) = sharing(&server, "e2e_legacy_sharer", &share);
+
+    let mut asker_server =
+        login_raw(&server_addr, "e2e_legacy_asker", "pw").expect("login");
+    let mut peer = connect_retry(&listen_addr, Duration::from_secs(5))
+        .expect("peer connection");
+    peer.set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    peer.write_all(&peer_init_bytes("e2e_legacy_asker", "P", 0))
+        .expect("peer init");
+
+    let missing = format!("{folder}\\gone.mp3");
+    peer.write_all(&legacy_transfer_request(30, &missing).get_buffer())
+        .expect("request");
+    assert_eq!(
+        read_transfer_response(&mut peer).expect("an answer"),
+        (false, "File not shared.".to_string())
+    );
+
+    let wanted = format!("{folder}\\old.mp3");
+    peer.write_all(&legacy_transfer_request(31, &wanted).get_buffer())
+        .expect("request");
+    let mut answer =
+        expect_code(&mut peer, 41, Duration::from_secs(10)).expect("an answer");
+    answer.set_pointer(8);
+    assert_eq!(
+        answer.read_int32(),
+        31,
+        "the answer quotes the asker's token"
+    );
+    assert!(!answer.read_bool());
+    assert_eq!(answer.read_string(), "Queued");
+
+    let mut offer = expect_code(&mut peer, 40, Duration::from_secs(10))
+        .expect("the file is offered once a slot is free");
+    offer.set_pointer(8);
+    assert_eq!(offer.read_int32(), 1);
+    let token = offer.read_int32();
+    assert_eq!(offer.read_string(), wanted);
+    assert_eq!(offer.read_int64(), 4096);
+
+    peer.write_all(&legacy_transfer_request(32, &wanted).get_buffer())
+        .expect("ask again");
+    assert_eq!(
+        read_transfer_response(&mut peer).expect("an answer"),
+        (false, "Queued".to_string()),
+        "asking again for a file already offered changes nothing"
+    );
+
+    peer.write_all(&transfer_response(token, None).get_buffer())
+        .expect("accept");
+    let mut file =
+        open_brokered_file_connection(&mut asker_server, &listen_addr, 0)
+            .expect("file connection");
+    let mut content = vec![0u8; 4096];
+    file.read_exact(&mut content).expect("the file");
+    assert_eq!(content, vec![9u8; 4096]);
 
     let _ = std::fs::remove_dir_all(share);
 }
@@ -3257,10 +3597,12 @@ fn two_live_searches_never_share_a_token() {
 // Searchers pick sources by the free-slot flag in a reply, and every reply
 // said "free" whatever the queue looked like.
 #[test]
-fn a_search_reply_reports_no_free_slot_while_the_only_slot_is_taken() {
+fn a_search_reply_reports_the_taken_slot_and_the_upload_waiting_behind_it() {
     let server = server_or_skip!();
-    let (share, folder) =
-        queue_share("honest", &["blocker.mp3", "probe_honest.bin"]);
+    let (share, folder) = queue_share(
+        "honest",
+        &["blocker.mp3", "waiter.mp3", "probe_honest.bin"],
+    );
     let (sharer, searcher) = sharer_and_searcher(
         &server,
         &share,
@@ -3294,8 +3636,119 @@ fn a_search_reply_reports_no_free_slot_while_the_only_slot_is_taken() {
     let reply = reply_from(&searcher, query, "e2e_honest_sharer")
         .expect("the sharer answers again");
     assert_eq!(reply.slots, 0, "the only slot is taken");
+    assert_eq!(reply.queue_length, 0, "nothing waits behind it yet");
+
+    let waiter_file = format!("{folder}\\waiter.mp3");
+    let _waiter = queue_as(
+        &server_addr,
+        &listen_addr,
+        "e2e_honest_waiter",
+        &waiter_file,
+    )
+    .expect("waiter queues");
+    assert!(
+        wait_for(
+            || place_of(&sharer, "e2e_honest_waiter", &waiter_file) == Some(1)
+        ),
+        "with the slot held, the next request waits at place 1"
+    );
+
+    let _ = searcher.search(query, Duration::from_secs(1));
+    let reply = reply_from(&searcher, query, "e2e_honest_sharer")
+        .expect("the sharer answers a third time");
+    assert_eq!(reply.queue_length, 1, "one upload is waiting");
 
     let _ = std::fs::remove_dir_all(share);
+}
+
+fn relayed_search_token(session: &mut TcpStream, query: &str) -> u32 {
+    loop {
+        let mut search = expect_code(session, 26, Duration::from_secs(10))
+            .expect("the server relays the search");
+        search.set_pointer(8);
+        let _searcher = search.read_string();
+        let token = search.read_int32();
+        if search.read_string() == query {
+            return token;
+        }
+    }
+}
+
+fn search_reply_with_a_locked_file(
+    username: &str,
+    token: u32,
+    queue_length: u32,
+) -> Message {
+    let mut payload = Message::new();
+    payload
+        .write_string(username)
+        .write_int32(token)
+        .write_int32(1)
+        .write_int8(1)
+        .write_string("music\\open.mp3")
+        .write_int64(1000)
+        .write_string("")
+        .write_int32(0)
+        .write_int8(0)
+        .write_int32(900)
+        .write_int32(queue_length)
+        .write_int32(0)
+        .write_int32(1)
+        .write_int8(1)
+        .write_string("music\\locked.flac")
+        .write_int64(2000)
+        .write_string("")
+        .write_int32(1)
+        .write_int32(1)
+        .write_int32(300);
+    let mut reply = Message::new();
+    reply
+        .write_int32(9)
+        .write_raw_bytes(soulseek_rs::utils::zlib::deflate(
+            &payload.get_data(),
+        ));
+    reply
+}
+
+#[test]
+fn a_peers_locked_files_and_queue_length_reach_the_searcher() {
+    let server = server_or_skip!();
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let port = free_port().expect("searcher port");
+    let mut searcher = Client::with_settings(server.listening_settings(
+        "e2e_locked_searcher",
+        "pw",
+        port,
+    ));
+    searcher.connect().expect("searcher connect");
+    assert!(searcher.login().expect("searcher login"));
+    let mut session = login_raw(&server_addr, "e2e_locked_peer", "pw")
+        .expect("the peer logs in");
+
+    let query = "probe_locked";
+    let _ = searcher.search(query, Duration::from_millis(100));
+    let token = relayed_search_token(&mut session, query);
+    let mut peer =
+        connect_retry(&format!("127.0.0.1:{port}"), Duration::from_secs(5))
+            .expect("the peer dials the searcher");
+    peer.write_all(&peer_init_bytes("e2e_locked_peer", "P", 0))
+        .expect("peer init");
+    peer.write_all(
+        &search_reply_with_a_locked_file("e2e_locked_peer", token, 3)
+            .get_buffer(),
+    )
+    .expect("the reply is sent");
+
+    let reply = reply_from(&searcher, query, "e2e_locked_peer")
+        .expect("the reply reaches the searcher");
+    assert_eq!(reply.queue_length, 3);
+    assert_eq!(reply.files.len(), 1, "a locked file is not a file to fetch");
+    assert_eq!(reply.files[0].name, "music\\open.mp3");
+    assert_eq!(reply.locked_files.len(), 1);
+    assert_eq!(reply.locked_files[0].name, "music\\locked.flac");
+    assert_eq!(reply.locked_files[0].size, 2000);
+    assert_eq!(reply.locked_files[0].attribs.get(&1), Some(&300));
+    assert_eq!(reply.locked_files[0].username, "e2e_locked_peer");
 }
 
 // "Download folder" in SoulseekQt and Nicotine+ asks the sharer for that one
@@ -3410,6 +3863,8 @@ fn a_third_party_client_reads_our_user_info() {
     assert_eq!(upload_slots, 3, "the configured slot count");
     assert_eq!(queue_size, 0, "nobody is waiting");
     assert!(slots_free, "nothing is uploading");
+    assert_eq!(reply.get_size() - reply.get_pointer(), 4);
+    assert_eq!(reply.read_int32(), 0, "nobody may send us files unasked");
 
     let _ = std::fs::remove_dir_all(share_dir);
 }
@@ -3628,6 +4083,211 @@ fn an_unanswered_upload_offer_frees_its_slot() {
     let _ = std::fs::remove_dir_all(share);
 }
 
+#[test]
+fn a_refused_upload_offer_frees_its_slot_at_once() {
+    let server = server_or_skip!();
+    let (share, folder) = queue_share("refused", &["unwanted.mp3", "next.mp3"]);
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let (sharer, listen_addr) = sharing(&server, "e2e_refused_sharer", &share);
+    sharer.set_upload_slots(1);
+
+    let mut refuser = queue_as(
+        &server_addr,
+        &listen_addr,
+        "e2e_refused_refuser",
+        &format!("{folder}\\unwanted.mp3"),
+    )
+    .expect("refuser queues");
+    let token = refuser.offered_token();
+
+    let mut next = queue_as(
+        &server_addr,
+        &listen_addr,
+        "e2e_refused_next",
+        &format!("{folder}\\next.mp3"),
+    )
+    .expect("next peer queues");
+    assert!(
+        wait_for(|| place_of(
+            &sharer,
+            "e2e_refused_next",
+            &format!("{folder}\\next.mp3")
+        ) == Some(1)),
+        "the next peer waits while the offer is out"
+    );
+
+    refuser.answer_offer(token, Some("Cancelled"));
+
+    assert!(
+        next.takes_a_slot_within(Duration::from_secs(5)),
+        "the slot must not wait out the offer timeout"
+    );
+    assert!(
+        sharer.take_upload_events().iter().any(|event| {
+            event.username == "e2e_refused_refuser"
+                && event.status == UploadStatus::Cancelled
+        }),
+        "the operator sees the refused offer as cancelled"
+    );
+
+    let _ = std::fs::remove_dir_all(share);
+}
+
+#[test]
+fn an_unanswered_offer_follows_its_peer_to_a_new_connection() {
+    let server = server_or_skip!();
+    let (share, folder) = queue_share("moved", &["moved.mp3"]);
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let (_sharer, listen_addr) = sharing(&server, "e2e_moved_sharer", &share);
+
+    let mut asker = queue_as(
+        &server_addr,
+        &listen_addr,
+        "e2e_moved_asker",
+        &format!("{folder}\\moved.mp3"),
+    )
+    .expect("asker queues");
+    let token = asker.offered_token();
+
+    let mut replacement = connect_retry(&listen_addr, Duration::from_secs(5))
+        .expect("second connection");
+    replacement
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    replacement
+        .write_all(&peer_init_bytes("e2e_moved_asker", "P", 0))
+        .expect("peer init");
+    replacement
+        .write_all(
+            &soulseek_rs::message::peer::build_user_info_request().get_buffer(),
+        )
+        .expect("ask over the new connection");
+    expect_code(&mut replacement, 16, Duration::from_secs(10))
+        .expect("the new connection is the one in use");
+
+    asker
+        .peer
+        .shutdown(std::net::Shutdown::Write)
+        .expect("close the first connection");
+
+    let mut offer = expect_code(&mut replacement, 40, Duration::from_secs(10))
+        .expect("the offer is made again where the peer now is");
+    offer.set_pointer(8);
+    let _direction = offer.read_int32();
+    assert_eq!(offer.read_int32(), token);
+
+    let _ = std::fs::remove_dir_all(share);
+}
+
+#[test]
+fn a_queued_peer_that_hung_up_is_dialled_when_its_slot_comes() {
+    let server = server_or_skip!();
+    let (share, folder) = queue_share("hungup", &["first.mp3", "later.mp3"]);
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let (sharer, listen_addr) = sharing(&server, "e2e_hungup_sharer", &share);
+    sharer.set_upload_slots(1);
+
+    let mut first = queue_as(
+        &server_addr,
+        &listen_addr,
+        "e2e_hungup_first",
+        &format!("{folder}\\first.mp3"),
+    )
+    .expect("first peer queues");
+    let token = first.offered_token();
+
+    let later_file = format!("{folder}\\later.mp3");
+    let later_port = free_port().expect("later peer port");
+    let listener = std::net::TcpListener::bind(("0.0.0.0", later_port))
+        .expect("later peer listener");
+    let mut later =
+        queue_as(&server_addr, &listen_addr, "e2e_hungup_later", &later_file)
+            .expect("later peer queues");
+    later
+        .server
+        .write_all(
+            &MessageFactory::build_set_wait_port_message(later_port)
+                .get_buffer(),
+        )
+        .expect("announce the port");
+    later
+        .server
+        .write_all(
+            &MessageFactory::build_get_peer_address("e2e_hungup_later")
+                .get_buffer(),
+        )
+        .expect("ask for our own address");
+    expect_code(&mut later.server, 3, Duration::from_secs(5))
+        .expect("the server knows the port by the time it answers");
+    assert!(
+        wait_for(
+            || place_of(&sharer, "e2e_hungup_later", &later_file) == Some(1)
+        ),
+        "the later peer waits behind the first"
+    );
+    later
+        .peer
+        .shutdown(std::net::Shutdown::Write)
+        .expect("hang up");
+    assert_eq!(
+        later
+            .peer
+            .read(&mut [0u8; 1])
+            .expect("the sharer hangs up too"),
+        0
+    );
+
+    first.answer_offer(token, Some("Cancelled"));
+
+    let mut dialled = accept_within(&listener, Duration::from_secs(15))
+        .expect("the sharer dials the peer whose slot came up");
+    let mut offer = expect_code(&mut dialled, 40, Duration::from_secs(10))
+        .expect("and offers the file over the new connection");
+    offer.set_pointer(8);
+    assert_eq!(offer.read_int32(), 1);
+    let _token = offer.read_int32();
+    assert_eq!(offer.read_string(), later_file);
+
+    let _ = std::fs::remove_dir_all(share);
+}
+
+#[test]
+fn an_upload_that_breaks_tells_the_downloader() {
+    let server = server_or_skip!();
+    let (share, folder) = queue_share("broken", &["broken.mp3"]);
+    let server_addr = format!("{}:{}", server.host, server.port);
+    let (sharer, listen_addr) = sharing(&server, "e2e_broken_sharer", &share);
+
+    let wanted = format!("{folder}\\broken.mp3");
+    let mut asker =
+        queue_as(&server_addr, &listen_addr, "e2e_broken_asker", &wanted)
+            .expect("asker queues");
+    let token = asker.offered_token();
+    asker.answer_offer(token, None);
+
+    let past_the_end = 4096 + 1;
+    let _f = open_brokered_file_connection(
+        &mut asker.server,
+        &listen_addr,
+        past_the_end,
+    )
+    .expect("file connection");
+
+    let mut failed = expect_code(&mut asker.peer, 46, Duration::from_secs(10))
+        .expect("an UploadFailed should come back");
+    failed.set_pointer(8);
+    assert_eq!(failed.read_string(), wanted);
+    assert!(
+        wait_for(|| sharer.uploads().iter().any(|upload| {
+            upload.username == "e2e_broken_asker"
+                && matches!(upload.status, UploadStatus::Failed(_))
+        })),
+        "the operator sees the upload fail"
+    );
+
+    let _ = std::fs::remove_dir_all(share);
+}
+
 /// A constant-bitrate MP3: `frames` MPEG-1 Layer III frames at 128 kbps,
 /// 44.1 kHz, so every searcher sees a bitrate to filter and sort on.
 fn cbr_mp3(frames: usize) -> Vec<u8> {
@@ -3753,7 +4413,7 @@ fn peer_init_of(stream: &mut TcpStream) -> std::io::Result<(String, String)> {
 // server assembles from PossibleParents. A leaf dials the candidates with a D
 // connection, adopts the first that passes it a search after stating its
 // branch, and answers those searches exactly like ones from the server.
-// soulfind never hands out parents, so the parent here is a mock: a logged-in
+// Soulfind never hands out parents, so the parent here is a mock: a logged-in
 // user the leaf is pointed at directly.
 #[test]
 fn a_leaf_adopts_a_parent_and_answers_the_searches_it_passes_down() {
@@ -3765,7 +4425,7 @@ fn a_leaf_adopts_a_parent_and_answers_the_searches_it_passes_down() {
         .unwrap();
 
     // The parent and the searcher are two logged-in users with a listener
-    // each. Bind all interfaces: soulfind reports the LAN address.
+    // each. Bind all interfaces: Soulfind reports the LAN address.
     let server_addr = format!("{}:{}", server.host, server.port);
     let raw_user = |name: &str| {
         let port = free_port().expect("a port for the raw user");
@@ -3868,7 +4528,7 @@ fn a_leaf_adopts_a_parent_and_answers_the_searches_it_passes_down() {
 // Room tickers, the global room feed, interests and the targeted searches.
 //
 // Every one of these is a message the client can now speak; the point of
-// driving them through soulfind is that the wire shapes are right in both
+// driving them through Soulfind is that the wire shapes are right in both
 // directions, not just that they parse.
 // ---------------------------------------------------------------------------
 
@@ -3891,7 +4551,7 @@ fn await_room_event<T>(
 }
 
 /// Wait until the server has handled everything `client` has sent, including
-/// requests it never answers: soulfind takes a connection's messages in order,
+/// requests it never answers: Soulfind takes a connection's messages in order,
 /// so the answer to a question about `other` asked now comes after them.
 fn fence(client: &Client, other: &str) {
     client.request_user_info(other).expect("ask about a user");
@@ -4380,10 +5040,11 @@ fn a_changed_password_is_what_the_next_login_needs() {
     client
         .change_password("second-pw")
         .expect("change password");
-    // soulfind stores the new password once it has hashed it, and forgets the
+    // Soulfind stores the new password once it has hashed it, and forgets the
     // change if our session closes first. The session stays until a login
     // with the new password shows it landed; a refused one leaves it alone.
     let deadline = Instant::now() + Duration::from_secs(10);
+    let mut refused = false;
     loop {
         let mut fresh =
             Client::with_settings(server.settings(user, "second-pw"));
@@ -4391,13 +5052,36 @@ fn a_changed_password_is_what_the_next_login_needs() {
         if matches!(fresh.login(), Ok(true)) {
             break;
         }
+        refused = true;
         assert!(
             Instant::now() < deadline,
             "the new password must be accepted"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    drop(client);
+    // Soulfind echoes the change to the original session before the new
+    // password works anywhere, and the client logs in with it from then on.
+    // The login that worked displaced that session, its Relogged coming after
+    // the echo, unless a refused one went first: Soulfind drops a username
+    // from its registry when any login under it ends, so the original is
+    // still up and answering in order.
+    if refused {
+        fence(&client, "e2e_pwchange_fence");
+    } else {
+        assert!(wait_for(
+            || client.session_loss() == Some(SessionLoss::Displaced)
+        ));
+    }
+    assert!(
+        client.password_change_confirmed("second-pw"),
+        "the server's echo is what confirms the change"
+    );
+    client.disconnect();
+    client.connect().expect("reconnect the original client");
+    assert!(
+        client.login().expect("login after changing the password"),
+        "the original client must use the changed password"
+    );
 
     let mut stale = Client::with_settings(server.settings(user, "first-pw"));
     stale.connect().expect("connect with the old password");
@@ -4516,7 +5200,7 @@ fn going_away_is_visible_to_another_user() {
 
 /// A minimal server that answers a login and then sends `after_login`.
 ///
-/// soulfind keeps its search filters in its database, which the suite has no
+/// Soulfind keeps its search filters in its database, which the suite has no
 /// way to seed, so the excluded-phrase path is driven from a stub that speaks
 /// just enough of the protocol to deliver code 160 on the wire.
 fn stub_server_sending(
@@ -4569,7 +5253,7 @@ fn phrases_the_server_excludes_are_kept_for_our_replies() {
     // search reply, not to the searches it sends, and so do we — this pins
     // that the announced list arrives and is kept for that use.
     // It binds listeners, so it waits for the server tests: a port handed
-    // to a soulfind that is still starting is otherwise up for grabs.
+    // to a Soulfind that is still starting is otherwise up for grabs.
     let _gate = SERVER_GATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -5552,7 +6236,7 @@ fn privileges_can_be_handed_to_another_user() {
     let server = server_or_skip!();
 
     // Only a privileged account can give privileges away, and privileges
-    // themselves are granted in soulfind's own database.
+    // themselves are granted in Soulfind's own database.
     let giver = "e2e_gift_giver";
     let mut giving = Client::with_settings(server.settings(giver, "pw"));
     giving.connect().expect("giver connect");

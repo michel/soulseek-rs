@@ -172,7 +172,8 @@ impl Client {
             let _ = download
                 .sender
                 .send(DownloadStatus::Failed(Some(reason.to_string())));
-            self.context.write_safe()?.update_download_with_status(
+            self.context.write_safe()?.downloads.update_status(
+                &username,
                 token,
                 DownloadStatus::Failed(Some(reason.to_string())),
             );
@@ -183,6 +184,7 @@ impl Client {
 
     /// Fail every still-`Queued` download for `username`, both on the caller's
     /// status channel (so a blocked `Receiver` unblocks) and in the store.
+    /// A peer the queue poll is looking up keeps its downloads queued.
     pub(crate) fn fail_queued_downloads(
         client_context: &Arc<RwLock<ClientContext>>,
         username: &str,
@@ -194,23 +196,14 @@ impl Client {
                 return;
             }
         };
-        let doomed: Vec<(u32, Sender<DownloadStatus>)> = context
-            .get_downloads()
-            .iter()
-            .filter(|d| {
-                d.username == username
-                    && matches!(d.status, DownloadStatus::Queued)
-            })
-            .map(|d| (d.token, d.sender.clone()))
-            .collect();
-        for (token, sender) in doomed {
-            let reason = Some("The user went offline".to_string());
-            let _ = sender.send(DownloadStatus::Failed(reason.clone()));
-            context.update_download_with_status(
-                token,
-                DownloadStatus::Failed(reason),
-            );
+        // One failed attempt to reach an uploader is no evidence it has
+        // dropped the request, and the next poll looks it up again.
+        if context.poll_lookups.contains(username) {
+            return;
         }
+        context
+            .downloads
+            .fail_queued(username, "The user went offline");
     }
 }
 
@@ -219,10 +212,6 @@ mod tests {
     use super::next_download_token;
     use std::collections::HashSet;
 
-    // The download store is keyed by token and removes *every* entry matching
-    // one, so two downloads sharing a token means queueing one silently evicts
-    // the other — which is what fetching the same filename from two peers does
-    // if the token depends on the filename.
     #[test]
     fn download_tokens_are_unique_and_below_the_upload_range() {
         let tokens: Vec<u32> =

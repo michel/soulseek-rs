@@ -3,7 +3,7 @@
 //! stderr, a verdict in the exit code.
 //!
 //! The tests split in two. The first half needs no server and always runs.
-//! The second half talks to a real Soulseek server (soulfind) and follows the
+//! The second half talks to a real Soulseek server (Soulfind) and follows the
 //! same server-optional rule as the library suite: with `SOULFIND_BIN` (or a
 //! sibling `soulfind/bin/soulfind` checkout) it spawns one, otherwise it skips
 //! with a notice. `SOULSEEK_E2E_REQUIRED=1` turns a missing server into a
@@ -11,7 +11,10 @@
 
 mod common;
 
-use common::{CLI_ENV_VARS, Soulfind, free_port, login, settle, silent_peer};
+use common::{
+    BusyPeer, CLI_ENV_VARS, Soulfind, busy_peer, cbr_mp3, flac_header,
+    free_port, login, settle, silent_peer,
+};
 use soulseek_rs::Client;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -514,23 +517,23 @@ fn wish_add_without_a_config_file_to_write_to_is_a_usage_error() {
 }
 
 // ---------------------------------------------------------------------------
-// Server required (soulfind)
+// Server required (Soulfind)
 // ---------------------------------------------------------------------------
 
 /// Only one test at a time may drive a server.
 ///
-/// Each of these tests runs a soulfind, one or more real clients, and the
+/// Each of these tests runs a Soulfind, one or more real clients, and the
 /// binary itself. Letting the harness start a dozen of those at once starves
 /// the servers, and a login that goes unanswered fails a test for a reason
 /// that has nothing to do with the code under test. Serializing here keeps the
 /// suite deterministic whatever `--test-threads` the runner picks.
 static SERVER_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A soulfind we spawned for one test, held for that test's lifetime.
+/// A Soulfind we spawned for one test, held for that test's lifetime.
 struct TestServer {
     host: String,
     port: u16,
-    /// The soulfind spawned for this run; `None` against a server named by
+    /// The Soulfind spawned for this run; `None` against a server named by
     /// `SOULSEEK_TEST_SERVER`.
     _server: Option<Soulfind>,
     _gate: std::sync::MutexGuard<'static, ()>,
@@ -1052,38 +1055,31 @@ impl FilterFixture {
     fn new(server: &TestServer, sharer: &str) -> (Self, Client) {
         let share = Scratch::new("filter-share");
         // The mp3 is a real 128 kbps stream so the bitrate filter has
-        // something to read; the others are padding of a known size.
+        // something to read; ten frames land between SMALL and LARGE. The flac is a real FLAC header, so the sharer
+        // advertises a bit depth and no bitrate for it, as real lossless
+        // shares do. The ogg is padding of a known size with no attributes.
         std::fs::write(share.path().join("flt_alpha_keepme.mp3"), cbr_mp3(10))
             .expect("share file");
-        for (name, size) in [
-            ("flt_beta_skipme.flac", Self::SMALL),
-            ("flt_gamma_keepme.ogg", Self::LARGE),
-        ] {
-            std::fs::write(share.path().join(name), vec![7u8; size])
-                .expect("share file");
-        }
+        std::fs::write(
+            share.path().join("flt_beta_skipme.flac"),
+            flac_header(Self::SMALL),
+        )
+        .expect("share file");
+        std::fs::write(
+            share.path().join("flt_gamma_keepme.ogg"),
+            vec![7u8; Self::LARGE],
+        )
+        .expect("share file");
         let client = server.client(sharer, vec![share.display()]);
         settle();
         (Self { _share: share }, client)
     }
 }
 
-/// A constant-bitrate MP3: `frames` MPEG-1 Layer III frames at 128 kbps and
-/// 44.1 kHz, 417 bytes each; ten of them land between the fixture's SMALL
-/// and LARGE sizes.
-fn cbr_mp3(frames: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    for _ in 0..frames {
-        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-        out.resize(out.len() + 413, 0);
-    }
-    out
-}
-
 /// Search for the fixture as a fresh user and return the matching file names,
 /// sorted so the assertion does not depend on result order.
 ///
-/// A new username per call matters: soulfind answers a repeat of the same
+/// A new username per call matters: Soulfind answers a repeat of the same
 /// search from the same user with nothing.
 fn filtered_names(
     server: &TestServer,
@@ -1138,27 +1134,171 @@ fn extension_keeps_one_type_and_repeats_into_a_union() {
 }
 
 #[test]
-fn a_bitrate_floor_keeps_only_files_that_advertise_at_least_that_much() {
+fn a_bitrate_floor_keeps_lossy_files_at_or_above_it_and_every_lossless_one() {
     let server = server_or_skip!();
     let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_kbps");
 
-    // Only the mp3 carries a bitrate; the padding files have none and an
-    // unknown bitrate cannot satisfy a floor.
+    // The mp3 advertises 128 kbps; the flac advertises no bitrate but is
+    // lossless, so it clears any floor; the ogg advertises nothing and is
+    // not lossless, so an unknown bitrate cannot satisfy a floor.
     let (exit, enough) = filtered_names(
         &server,
         "cli_e2e_seek_kbps_128",
         &["--min-bitrate", "128"],
     );
     assert_eq!(exit, EXIT_OK);
-    assert_eq!(enough, ["flt_alpha_keepme.mp3"]);
+    assert_eq!(enough, ["flt_alpha_keepme.mp3", "flt_beta_skipme.flac"]);
 
-    let (exit, none) = filtered_names(
+    // Issue #208's ask: 320 kbps or better, lossless included.
+    let (exit, high) = filtered_names(
         &server,
         "cli_e2e_seek_kbps_320",
         &["--min-bitrate", "320"],
     );
+    assert_eq!(exit, EXIT_OK);
+    assert_eq!(high, ["flt_beta_skipme.flac"]);
+}
+
+#[test]
+fn lossless_keeps_only_lossless_files() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_lsls");
+
+    let (exit, names) =
+        filtered_names(&server, "cli_e2e_seek_lsls", &["--lossless"]);
+    assert_eq!(exit, EXIT_OK);
+    assert_eq!(names, ["flt_beta_skipme.flac"]);
+
+    // Like every filter, it narrows together with the others.
+    let (exit, none) = filtered_names(
+        &server,
+        "cli_e2e_seek_lsls_excl",
+        &["--lossless", "--exclude", "skipme"],
+    );
     assert_eq!(exit, EXIT_NO_RESULTS);
     assert!(none.is_empty());
+}
+
+#[test]
+fn sort_bitrate_puts_lossless_first_then_the_highest_bitrate() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_sort");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_sort_br",
+        &[
+            "--search-timeout",
+            "5",
+            "search",
+            "flt",
+            "--sort",
+            "bitrate",
+        ],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    let order: Vec<String> = records(&output)
+        .iter()
+        .filter_map(|line| line.split('\t').nth(3))
+        .filter_map(|path| path.rsplit(['/', '\\']).next())
+        .filter(|name| name.starts_with("flt_"))
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "flt_beta_skipme.flac",
+            "flt_alpha_keepme.mp3",
+            "flt_gamma_keepme.ogg"
+        ]
+    );
+}
+
+#[test]
+fn search_json_says_which_results_are_lossless() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_json");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_json_lsls",
+        &["--search-timeout", "5", "--json", "search", "flt"],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    let by_name: std::collections::HashMap<String, serde_json::Value> =
+        records(&output)
+            .iter()
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()
+            })
+            .filter_map(|record| {
+                let path = record["path"].as_str()?.to_string();
+                let name = path.rsplit(['/', '\\']).next()?.to_string();
+                Some((name, record))
+            })
+            .collect();
+
+    let flac = &by_name["flt_beta_skipme.flac"];
+    assert_eq!(flac["lossless"], true);
+    assert!(flac["bitrate"].is_null(), "a FLAC share sends no bitrate");
+    let mp3 = &by_name["flt_alpha_keepme.mp3"];
+    assert_eq!(mp3["lossless"], false);
+    assert_eq!(mp3["bitrate"], 128);
+    assert_eq!(by_name["flt_gamma_keepme.ogg"]["lossless"], false);
+}
+
+#[test]
+fn search_json_reports_the_queue_at_a_busy_peer_and_skips_its_locked_file() {
+    let server = server_or_skip!();
+    let mut peer = busy_peer(&server.host, server.port, "cli_e2e_busy_peer");
+    let answering = std::thread::spawn(move || {
+        peer.answer("busy_probe", 4);
+        peer
+    });
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_busy",
+        &["--search-timeout", "5", "--json", "search", "busy_probe"],
+    );
+    let _peer = answering.join().expect("the peer answers the search");
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    assert_eq!(records(&output).len(), 1, "the locked file is not listed");
+    let found = json_record(&output);
+    assert_eq!(found["user"], "cli_e2e_busy_peer");
+    assert_eq!(found["path"], BusyPeer::OPEN_FILE);
+    assert_eq!(found["free_slot"], false);
+    assert_eq!(found["queue_length"], 4);
+}
+
+#[test]
+fn get_with_a_bitrate_floor_fetches_a_lossless_file() {
+    let server = server_or_skip!();
+    let (_fixture, _sharer) = FilterFixture::new(&server, "cli_e2e_flt_getl");
+    let target = Scratch::new("lossless-downloads");
+
+    let output = cli(
+        &server,
+        "cli_e2e_seek_getl",
+        &[
+            "--search-timeout",
+            "5",
+            "--download-dir",
+            &target.display(),
+            "get",
+            "flt",
+            "--min-bitrate",
+            "320",
+            "--timeout",
+            "30",
+        ],
+    );
+    assert_eq!(code(&output), EXIT_OK, "stderr: {}", stderr(&output));
+    assert!(
+        target.path().join("flt_beta_skipme.flac").exists(),
+        "the flac is the only result over the floor; stdout: {}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -1998,7 +2138,7 @@ fn a_private_message_reaches_its_recipient() {
 fn message_read_streams_incoming_private_messages() {
     let server = server_or_skip!();
     let sender = server.client("cli_e2e_pm_sender", Vec::new());
-    // soulfind drops a message to a name it has never seen but keeps one for
+    // Soulfind drops a message to a name it has never seen but keeps one for
     // a known user until they log in, so however long the reader takes to
     // get online, the line below reaches it. Registered before the reader's
     // own session exists: a later login as them would take its place.
@@ -3118,6 +3258,7 @@ fn json_records_carry_every_extra_field_the_readme_names() {
                 "slots",
                 "speed",
                 "free_slot",
+                "queue_length",
             ],
         ),
         (
@@ -3763,6 +3904,32 @@ fn daemon_status_and_stop_without_a_daemon_are_connection_errors() {
         );
         assert!(stdout(&output).is_empty(), "stdout must stay data-only");
     }
+}
+
+/// Finished transfers only outlive a command inside a daemon, so without one
+/// there is nothing to clear and no reason to log in: it succeeds even though
+/// the server cannot be reached.
+#[test]
+fn transfer_clear_without_a_daemon_does_nothing_and_succeeds() {
+    let output = run(&[
+        "--no-config",
+        "--no-daemon",
+        "--username",
+        "u",
+        "--password",
+        "p",
+        "--server",
+        "127.0.0.1:1",
+        "transfer",
+        "clear",
+    ]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("nothing to clear"),
+        "it should say why, got: {}",
+        stderr(&output)
+    );
+    assert!(stdout(&output).is_empty(), "stdout must stay data-only");
 }
 
 /// `--sort size` leads with the largest file, which is what a script that

@@ -2,6 +2,7 @@
 //!
 //! This file is the harness the topic modules below share.
 
+mod long_running;
 mod peers;
 mod rooms;
 mod search;
@@ -44,6 +45,8 @@ fn peer_files(count: usize) -> SearchResult {
         slots: 1,
         speed: 0,
         username: "bob".to_string(),
+        queue_length: 0,
+        locked_files: Vec::new(),
     }
 }
 

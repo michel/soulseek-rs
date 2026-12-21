@@ -293,6 +293,30 @@ impl MessageFactory {
             .clone()
     }
 
+    /// `UploadFailed` (peer code 46): the upload of `filename` broke off, and
+    /// the peer may ask for it again.
+    #[must_use]
+    pub fn build_upload_failed_message(filename: &str) -> Message {
+        Message::new()
+            .write_int32(46)
+            .write_string(filename)
+            .clone()
+    }
+
+    /// `UploadDenied` (peer code 50): we will not be sending `filename`, and
+    /// why.
+    #[must_use]
+    pub fn build_upload_denied_message(
+        filename: &str,
+        reason: &str,
+    ) -> Message {
+        Message::new()
+            .write_int32(50)
+            .write_string(filename)
+            .write_string(reason)
+            .clone()
+    }
+
     #[must_use]
     pub fn build_pierce_firewall_message(token: u32) -> Message {
         Message::new()

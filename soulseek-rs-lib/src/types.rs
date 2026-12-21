@@ -17,15 +17,20 @@ pub struct File {
 /// <https://nicotine-plus.org/doc/SLSKPROTOCOL.html#major-versions>.
 ///
 /// Within the soulseek-rs major, minor versions identify the individual
-/// clients built on this library. Reserved minors:
+/// clients built on this library. They are reserved in blocks of a hundred,
+/// so a client can number its own revisions within its block:
 ///
-/// | Minor | Client                                        |
-/// |-------|-----------------------------------------------|
-/// | 1     | unidentified (library default)                |
-/// | 2     | soulseek-rs reference client (CLI/TUI)        |
+/// | Minor       | Client                                          |
+/// |-------------|-------------------------------------------------|
+/// | 1           | unidentified (library default)                  |
+/// | 2           | soulseek-rs reference client, v14.1.1 - v21.0.0 |
+/// | 3 - 99      | unidentified                                    |
+/// | 100 - 199   | soulseek-rs reference client (CLI/TUI)          |
+/// | 200 - 299   | [orf](https://github.com/M0Rf30/orf)            |
+/// | 9900 - 9999 | experimental testing and development            |
 ///
-/// Building on this library? Keep [`ClientVersion::MAJOR`] and pick an
-/// unused minor for your client by opening an issue:
+/// Building on this library? Keep [`ClientVersion::MAJOR`] and reserve the
+/// next free block for your client by commenting on
 /// <https://github.com/michel/soulseek-rs/issues/12>.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientVersion {
@@ -35,14 +40,14 @@ pub struct ClientVersion {
 
 impl ClientVersion {
     /// The major version reserved for the soulseek-rs project. Clients
-    /// built on this library keep this major and pick their own
-    /// reserved minor version (see the table on [`ClientVersion`]).
+    /// built on this library keep this major and pick a minor version
+    /// from their own reserved block (see the table on [`ClientVersion`]).
     pub const MAJOR: u32 = 176;
 
     /// The version the soulseek-rs reference client (CLI/TUI) logs in with.
     pub const REFERENCE_CLIENT: Self = Self {
         major: Self::MAJOR,
-        minor: 2,
+        minor: 100,
     };
 }
 
@@ -63,6 +68,8 @@ pub struct SearchResult {
     pub slots: u8,
     pub speed: u32,
     pub username: String,
+    pub queue_length: u32,
+    pub locked_files: Vec<File>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,8 +107,11 @@ impl Search {
     pub fn accept(&mut self, result: SearchResult) {
         // ponytail: counts files linearly per call — bounded by the response
         // cap; a running total would mean a new pub field on Search.
-        let files: usize =
-            self.results.iter().map(|result| result.files.len()).sum();
+        let files: usize = self
+            .results
+            .iter()
+            .map(|result| result.files.len() + result.locked_files.len())
+            .sum();
         if self.results.len() < MAX_SEARCH_RESPONSES && files < MAX_SEARCH_FILES
         {
             self.results.push(result);
@@ -119,38 +129,12 @@ impl SearchResult {
 
         let username = message.read_string();
         let token = message.read_int32();
-        let n_files = message.read_int32();
-        let mut files: Vec<File> = Vec::new();
-        for _ in 0..n_files {
-            // Stop if a hostile n_files count outruns the payload, so a bogus
-            // length can't spin us into a huge allocation loop.
-            if message.get_pointer() >= message.get_size() {
-                break;
-            }
-            message.read_int8();
-            let name = message.read_string();
-            let size = message.read_int64();
-            message.read_string();
-            let n_attribs = message.read_int32();
-            let mut attribs: HashMap<u32, u32> = HashMap::new();
-
-            for _ in 0..n_attribs {
-                // Each attribute is two int32s (8 bytes); guard against a bogus
-                // count since read_int32 does not advance past the buffer end.
-                if message.get_pointer() + 8 > message.get_size() {
-                    break;
-                }
-                attribs.insert(message.read_int32(), message.read_int32());
-            }
-            files.push(File {
-                username: username.clone(),
-                name,
-                size,
-                attribs,
-            });
-        }
+        let files = read_search_files(&mut message, &username);
         let slots = message.read_int8();
         let speed = message.read_int32();
+        let queue_length = message.read_int32();
+        let _unknown = message.read_int32();
+        let locked_files = read_search_files(&mut message, &username);
 
         Ok(Self {
             token,
@@ -158,8 +142,44 @@ impl SearchResult {
             slots,
             speed,
             username,
+            queue_length,
+            locked_files,
         })
     }
+}
+
+fn read_search_files(message: &mut Message, username: &str) -> Vec<File> {
+    let n_files = message.read_int32();
+    let mut files: Vec<File> = Vec::new();
+    for _ in 0..n_files {
+        // Stop if a hostile n_files count outruns the payload, so a bogus
+        // length can't spin us into a huge allocation loop.
+        if message.get_pointer() >= message.get_size() {
+            break;
+        }
+        message.read_int8();
+        let name = message.read_string();
+        let size = message.read_int64();
+        message.read_string();
+        let n_attribs = message.read_int32();
+        let mut attribs: HashMap<u32, u32> = HashMap::new();
+
+        for _ in 0..n_attribs {
+            // Each attribute is two int32s (8 bytes); guard against a bogus
+            // count since read_int32 does not advance past the buffer end.
+            if message.get_pointer() + 8 > message.get_size() {
+                break;
+            }
+            attribs.insert(message.read_int32(), message.read_int32());
+        }
+        files.push(File {
+            username: username.to_owned(),
+            name,
+            size,
+            attribs,
+        });
+    }
+    files
 }
 
 #[derive(Debug, Clone)]
@@ -470,6 +490,11 @@ pub struct UserInterests {
 }
 
 impl Transfer {
+    /// The sender wants the file from us.
+    pub const DOWNLOAD: u32 = 0;
+    /// The sender has the file ready to send to us.
+    pub const UPLOAD: u32 = 1;
+
     pub fn new_from_message(message: &mut Message) -> Self {
         let direction = message.read_int32();
         let token = message.read_int32();
@@ -527,6 +552,13 @@ pub enum UploadStatus {
     Completed,
     Cancelled,
     Failed(String),
+}
+
+impl UploadStatus {
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        matches!(self, Self::Completed | Self::Cancelled | Self::Failed(_))
+    }
 }
 
 /// A snapshot of one upload for display purposes.

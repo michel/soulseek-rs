@@ -23,7 +23,7 @@ cargo test
 ```
 
 CI runs those on Linux, macOS and Windows, plus an end-to-end suite against a
-real [soulfind](https://github.com/soulfind-dev/soulfind) server. The e2e suites
+real [Soulfind](https://github.com/soulfind-dev/soulfind) server. The e2e suites
 skip when no server is around, so `cargo test` stays green without one.
 [Development](./README.md#development) has the setup if you want to run them.
 
@@ -36,7 +36,7 @@ The command you ran, what you expected, and what happened is plenty.
 `RUST_LOG=trace` output helps. Don't worry about polishing it.
 
 Built something on `soulseek-rs-lib`? Open a PR adding it to the README, and
-reserve a client minor version in
+reserve a block of client minor versions in
 [#12](https://github.com/michel/soulseek-rs/issues/12) so it's identifiable on
 the network.
 

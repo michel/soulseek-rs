@@ -41,7 +41,7 @@ fn the_room_roster_follows_the_joins_and_leaves_the_server_reports() {
 
 #[test]
 fn a_join_announced_before_the_member_list_does_not_start_a_roster() {
-    // soulfind tells a room about a joiner, the joiner included, before it
+    // Soulfind tells a room about a joiner, the joiner included, before it
     // sends them the member list. A roster started from that echo reads as a
     // room holding nobody else.
     let mut context = ClientContext::new();
@@ -98,6 +98,35 @@ fn room_member_stats_are_returned_sorted_and_scoped_to_their_room() {
         .collect();
     assert_eq!(names, vec!["alice", "carol"]);
     assert!(context.room_member_stats("unjoined").is_empty());
+}
+
+#[test]
+fn leaving_a_room_drops_its_member_stats() {
+    use crate::types::{RoomUserStats, UserStatus};
+
+    let mut context = ClientContext::new();
+    context.apply_room_event(RoomEvent::Joined {
+        room: "jazz".to_string(),
+        users: vec!["alice".to_string()],
+    });
+    context.apply_room_member_stats(
+        "jazz".to_string(),
+        vec![RoomUserStats {
+            username: "alice".to_string(),
+            status: UserStatus::Online,
+            average_speed: 1,
+            shared_files: 2,
+            shared_folders: 3,
+            slots_full: false,
+            country: None,
+        }],
+    );
+    assert_eq!(context.room_member_stats("jazz").len(), 1);
+
+    context.apply_room_event(RoomEvent::Left {
+        room: "jazz".to_string(),
+    });
+    assert!(context.room_member_stats("jazz").is_empty());
 }
 
 #[test]

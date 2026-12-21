@@ -1,5 +1,5 @@
 use super::MainTui;
-use super::input::{FilterEdit, edit_filter, jumped, list_jump};
+use super::input::{FilterEdit, ListJump, edit_filter, jumped, list_jump};
 use crate::models::BrowseStatus;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{thread, time::Duration};
@@ -97,33 +97,41 @@ impl MainTui {
         };
 
         if let Some(jump) = jump {
-            if let Some(browse) = self.state.browse.active_tab_mut() {
-                browse.selected_row = jumped(sel, len, jump);
-            }
-            self.sync_browse_selection();
-            return;
+            return self.jump_browse(jump);
         }
 
         // Downloads need `&self.client` free of the browse borrow.
         match key.code {
             KeyCode::Enter if !row.is_folder => {
-                self.queue_browse_files(vec![(
-                    row.path.clone(),
-                    row.size.unwrap_or(0),
-                )]);
+                self.queue_browse_files(
+                    vec![(row.path.clone(), row.size.unwrap_or(0))],
+                    None,
+                );
                 return;
             }
             KeyCode::Char('d') => {
-                let files = if row.is_folder {
-                    self.state
+                if row.is_folder {
+                    let files = self
+                        .state
                         .browse
                         .active_tab()
                         .map(|b| b.folder_files(&row.path))
-                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    // "Music\\Artist\\Album" → Some("Music\\Artist")
+                    let above = row
+                        .path
+                        .rsplit_once('\\')
+                        .map(|(above, _)| above.to_string());
+                    self.queue_browse_files(
+                        files,
+                        Some(above.unwrap_or_default()),
+                    );
                 } else {
-                    vec![(row.path.clone(), row.size.unwrap_or(0))]
-                };
-                self.queue_browse_files(files);
+                    self.queue_browse_files(
+                        vec![(row.path.clone(), row.size.unwrap_or(0))],
+                        None,
+                    );
+                }
                 return;
             }
             _ => {}
@@ -184,6 +192,18 @@ impl MainTui {
         self.sync_browse_selection();
     }
 
+    pub(super) fn jump_browse(&mut self, jump: ListJump) {
+        let Some(browse) = self.state.browse.active_tab_mut() else {
+            return;
+        };
+        let len = browse.rows().len();
+        if len > 0 {
+            browse.selected_row =
+                jumped(browse.selected_row.min(len - 1), len, jump);
+            self.sync_browse_selection();
+        }
+    }
+
     /// The keys that edit the filter while it is being typed. Says whether
     /// `key` was one of them; the rest move around the narrowed rows.
     fn handle_browse_filter_input(&mut self, key: KeyEvent) -> bool {
@@ -209,7 +229,11 @@ impl MainTui {
     /// Queue downloads of `files` (path, size) from the active browse tab's user.
     ///
     /// Our own shares are already on this disk, so the own tab queues nothing.
-    fn queue_browse_files(&mut self, files: Vec<(String, u64)>) {
+    fn queue_browse_files(
+        &mut self,
+        files: Vec<(String, u64)>,
+        above: Option<String>,
+    ) {
         let Some(username) =
             self.state.browse.download_target().map(str::to_string)
         else {
@@ -226,12 +250,17 @@ impl MainTui {
         let preserve_remote_folder = self.preserve_remote_folder;
         thread::spawn(move || {
             for (path, size) in files {
+                let kept = above
+                    .as_deref()
+                    .filter(|_| !preserve_remote_dirs)
+                    .and_then(|above| path.strip_prefix(above))
+                    .map(|rest| rest.trim_start_matches('\\'));
                 let directory = crate::directories::download_path_for(
                     &download_dir,
                     &username,
-                    &path,
+                    kept.unwrap_or(&path),
                     use_username_dirs,
-                    preserve_remote_dirs,
+                    preserve_remote_dirs || kept.is_some(),
                     preserve_remote_folder,
                 )
                 .parent()
@@ -269,6 +298,23 @@ impl MainTui {
             let _ = self.client.browse_user(&username);
         }
         self.state.show_browse = true;
+        self.sync_browse_selection();
+    }
+
+    /// Browse `username` and land on the folder holding `file_path`
+    pub(super) fn start_browse_at(
+        &mut self,
+        username: String,
+        file_path: String,
+    ) {
+        self.start_browse(username);
+        if let Some(tab) = self.state.browse.active_tab_mut() {
+            if tab.status == BrowseStatus::Loaded {
+                tab.reveal(&file_path);
+            } else {
+                tab.reveal = Some(file_path);
+            }
+        }
         self.sync_browse_selection();
     }
 

@@ -234,8 +234,8 @@ export const Community = () => {
             </p>
             <p>
               Format and Clippy run clean on every push, and unit tests plus an end-to-end
-              suite against <ExtLink href={LINKS.soulfind}>soulfind</ExtLink> run in CI, so a
-              green checkmark means it built and talked to a server. soulfind is an
+              suite against <ExtLink href={LINKS.soulfind}>Soulfind</ExtLink> run in CI, so a
+              green checkmark means it built and talked to a server. Soulfind is an
               open-source Soulseek server; run it locally to develop against a real protocol
               implementation without touching the public network.
             </p>
@@ -277,14 +277,20 @@ export const Community = () => {
         <Cols start>
           <Prose>
             <p>
-              <ExtLink href={LINKS.seakarr}>seakarr</ExtLink> — automated Soulseek music
-              downloader with library quality upgrading: it scans your collection, finds
-              albums below your bitrate bar, and fetches better copies.
+              <ExtLink href={LINKS.orf}>orf</ExtLink> — Soulseek client with a desktop
+              app, a daemon with a browser UI and slskd-compatible API, and
+              MusicBrainz-driven automation that tags and imports wanted releases into the
+              library.
             </p>
             <p>
               <ExtLink href={LINKS.player}>Player</ExtLink> — local-first music player
               built with Tauri and Vue for desktop and Android, with Soulseek search
               alongside metadata editing, smart playlists and LAN sync.
+            </p>
+            <p>
+              <ExtLink href={LINKS.seakarr}>seakarr</ExtLink> — automated Soulseek music
+              downloader with library quality upgrading: it scans your collection, finds
+              albums below your bitrate bar, and fetches better copies.
             </p>
             <p>
               <ExtLink href={LINKS.staccato}>Staccato</ExtLink> — lightweight terminal
@@ -294,7 +300,7 @@ export const Community = () => {
             <p>
               Built something on <Code>soulseek-rs-lib</Code>? Open a pull request to get
               listed, and{' '}
-              <ExtLink href={LINKS.minorVersions}>reserve a client minor version</ExtLink>{' '}
+              <ExtLink href={LINKS.minorVersions}>reserve a block of client minor versions</ExtLink>{' '}
               so your project is identifiable on the network.
             </p>
           </Prose>
@@ -332,6 +338,16 @@ export const Community = () => {
             </div>
           ))}
         </div>
+      </Section>
+
+      <Section>
+        <SectionHead eyebrow="thanks" title="Tested against Soulfind.">
+          Soulfind is an open-source Soulseek server. The end-to-end suite logs in to a
+          local one, on our machines and in CI, so soulseek-rs is built against a real
+          server without touching the public network. Thank you to everyone who writes and
+          maintains it.
+        </SectionHead>
+        <Button href={LINKS.soulfind}>Soulfind</Button>
       </Section>
 
       <Section band>

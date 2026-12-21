@@ -222,3 +222,20 @@ fn folder_keys_and_the_filter_move_through_a_browsed_tree() {
     press(&mut tui, KeyCode::Esc);
     assert!(!tui.state.show_browse, "then hides the popup");
 }
+
+#[test]
+fn the_wheel_walks_the_browse_tree_and_stops_at_its_ends() {
+    let mut tui = attach(Arc::new(TalkativeSession::default()));
+    browsed(&mut tui, 4);
+    let selected = |tui: &MainTui| {
+        tui.state.browse.active_tab().expect("tab").selected_row
+    };
+
+    mouse(&mut tui, ScrollDown, 0, 0);
+    assert_eq!(selected(&tui), 3);
+    mouse(&mut tui, ScrollDown, 0, 0);
+    assert_eq!(selected(&tui), 4, "the folder and its four files");
+    mouse(&mut tui, ScrollUp, 0, 0);
+    mouse(&mut tui, ScrollUp, 0, 0);
+    assert_eq!(selected(&tui), 0);
+}

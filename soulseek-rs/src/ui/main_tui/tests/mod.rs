@@ -19,6 +19,7 @@ use crate::daemon::proto::ChatMessageDto;
 
 use crate::models::{FocusedPane, MessageDirection, RoomsView, SearchStatus};
 
+use ratatui::crossterm::event::MouseEventKind::{ScrollDown, ScrollUp};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// A stand-in for a daemon: it already holds a conversation, a transfer
@@ -51,6 +52,7 @@ struct TalkativeSession {
     download_dirs: std::sync::Mutex<Vec<String>>,
     download_cancelled: std::sync::Mutex<Vec<(String, String)>>,
     upload_cancelled: std::sync::Mutex<Vec<(String, String)>>,
+    upload_removed: std::sync::Mutex<Vec<(String, String)>>,
     download_removed: std::sync::Mutex<Vec<(String, String)>>,
 }
 
@@ -211,6 +213,13 @@ impl SessionApi for TalkativeSession {
     }
     fn cancel_upload(&self, u: &str, f: &str) -> bool {
         self.upload_cancelled
+            .lock()
+            .expect("not poisoned")
+            .push((u.to_string(), f.to_string()));
+        true
+    }
+    fn remove_upload(&self, u: &str, f: &str) -> bool {
+        self.upload_removed
             .lock()
             .expect("not poisoned")
             .push((u.to_string(), f.to_string()));
@@ -378,6 +387,8 @@ fn files_from_bob(names: &[&str]) -> soulseek_rs::SearchResult {
         slots: 1,
         speed: 0,
         username: "bob".to_string(),
+        queue_length: 0,
+        locked_files: Vec::new(),
     }
 }
 
